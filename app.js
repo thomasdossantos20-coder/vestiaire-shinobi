@@ -1,4 +1,4 @@
-/* Vestiaire Shinobi — garde-robe perso
+/* Vestiaire — garde-robe perso
    Données : IndexedDB sur l'appareil + synchro dans un dépôt GitHub privé.
    IA : Gemini (clé stockée sur l'appareil / dans le dépôt privé, jamais dans ce code). */
 'use strict';
@@ -8,7 +8,22 @@ const CATS = [
   {k:'Haut', e:'👕'}, {k:'Bas', e:'👖'}, {k:'Veste', e:'🧥'},
   {k:'Chaussures', e:'👟'}, {k:'Accessoire', e:'🧢'}, {k:'Tenue', e:'🥋'}
 ];
-const CAT_EMOJI = Object.fromEntries(CATS.map(c => [c.k, c.e]));
+const IC = d => `<svg class="ico" viewBox="0 0 24 24">${d}</svg>`;
+const ICONS = {
+  Haut: IC('<path d="M8 3l4 2 4-2 5 3-2 5h-3v10H8V11H5L3 6z"/>'),
+  Bas: IC('<path d="M7 3h10l1 18h-4l-2-11-2 11H6z"/>'),
+  Veste: IC('<path d="M8 3l4 3 4-3 5 4v14h-5v-9h-8v9H3V7z"/><path d="M12 6v15"/>'),
+  Chaussures: IC('<path d="M3 15c0-3 1-6 2-8l4 2c1 1 3 2 6 2.5 3 .5 6 1.5 6 4v1.5H3z"/><path d="M3 17.5h18"/>'),
+  Accessoire: IC('<path d="M4 15a8 8 0 0 1 16 0z"/><path d="M2 15h20"/>'),
+  Tenue: IC('<path d="M9 3h6l1 4-2 2v12h-4V9L8 7z"/>'),
+  back: IC('<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>'),
+  label: IC('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>'),
+  hanger: IC('<path d="M12 6a2 2 0 1 1 2-2"/><path d="M12 6v1.5L3 14a1.5 1.5 0 0 0 .9 2.7h16.2A1.5 1.5 0 0 0 21 14l-9-6.5"/>'),
+  plus: IC('<path d="M12 5v14M5 12h14"/>'),
+  camera: IC('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
+  send: IC('<path d="M5 12h14M13 6l6 6-6 6"/>')
+};
+const CAT_EMOJI = Object.fromEntries(CATS.map(c => [c.k, ICONS[c.k]]));
 const SEASONS = ['Printemps', 'Été', 'Automne', 'Hiver'];
 const FITS = ['Slim', 'Regular', 'Droit', 'Oversize', 'Boxy', 'Large', 'Cropped', 'Ajusté'];
 const SLOTS = {front: 'Face', back: 'Dos', label: 'Étiquette'};
@@ -17,11 +32,11 @@ const STYLE_TAGS = ['Streetwear', 'Casual', 'Chic', 'Old money', 'Sport', 'Techw
 const OCCASIONS = ['Cours', 'Week-end', 'Soirée', 'Date', 'Sport', 'Pro / entretien', 'Cérémonie'];
 const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
 const TABS = {
-  wardrobe: ['Garde-robe', "L'armurerie"],
-  outfits: ['Tenues', 'Missions du jour'],
-  stylist: ['Styliste', 'Le sensei'],
-  recos: ['Recos', "L'éclaireur"],
-  mail: ['Mails', 'Le messager']
+  wardrobe: ['Garde-robe', 'Ta collection'],
+  outfits: ['Tenues', 'Du jour'],
+  stylist: ['Styliste', 'Conseils perso'],
+  recos: ['Recos', 'Pour toi'],
+  mail: ['Mails', 'Boîte de réception']
 };
 const DEFAULT_SETTINGS = {
   geminiKey: '', googleClientId: '', ghToken: '', ghOwner: 'thomasdossantos20-coder', ghRepo: 'garde-robe-data',
@@ -257,7 +272,7 @@ function wIcon(c) {
 
 /* ---------- sheet (fenêtre du bas) ---------- */
 function openSheet(html) {
-  closeSheet();
+  closeSheet(true);
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet"><button class="icon-btn x" data-close>✕</button>${html}</div>`;
@@ -265,12 +280,18 @@ function openSheet(html) {
   $('#sheetRoot').appendChild(bg);
   return bg.querySelector('.sheet');
 }
-function closeSheet() { $('#sheetRoot').innerHTML = ''; }
+function closeSheet(instant) {
+  const bg = $('#sheetRoot .sheet-bg:not(.closing)');
+  if (!bg) return;
+  if (instant === true) { $('#sheetRoot').innerHTML = ''; return; }
+  bg.classList.add('closing');
+  setTimeout(() => bg.remove(), 260);
+}
 
 /* ---------- rendu ---------- */
 function setTab(t) {
   ui.tab = t;
-  $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $$('nav.tabs button').forEach((b, k) => { b.classList.toggle('on', b.dataset.tab === t); if (b.dataset.tab === t) $('nav.tabs').style.setProperty('--idx', k); });
   $('#title').textContent = TABS[t][0];
   $('#subtitle').textContent = TABS[t][1];
   $('#fab').hidden = t !== 'wardrobe';
@@ -289,7 +310,7 @@ async function hydrateImages(root) {
   for (const el of $$('[data-img]', root)) {
     const it = itemById(el.dataset.img);
     const src = (await getImg(el.dataset.img)) || it?.imgUrl;
-    if (src) { el.style.backgroundImage = `url("${src}")`; el.textContent = ''; }
+    if (src) { el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
   }
 }
 const thumb = (it, cls = 'ph') => `<div class="${cls}" data-img="${it.id}">${CAT_EMOJI[it.cat] || '👕'}</div>`;
@@ -298,10 +319,10 @@ const thumb = (it, cls = 'ph') => `<div class="${cls}" data-img="${it.id}">${CAT
 function vWardrobe() {
   const items = state.items;
   if (!items.length) return `
-    <div class="empty"><div class="big">🧥</div>
-      <h2 class="brush" style="font-size:26px;color:var(--orange)">Armurerie vide</h2>
+    <div class="empty"><div class="big">${ICONS.hanger}</div>
+      <h2>Ta garde-robe est vide</h2>
       <p>Étale 4 ou 5 pièces côté face sur ton lit (ou tes sneakers de profil), une seule photo. L'IA crée une fiche par pièce. Dos et étiquette s'ajoutent ensuite dans chaque fiche.</p>
-      <button class="btn" data-act="add">📸 Ajouter mes premières pièces</button>
+      <button class="btn" data-act="add">${ICONS.camera} Ajouter mes premières pièces</button>
       <p class="muted" style="margin-top:14px">Tu as déjà acheté en ligne ? Onglet Mails → Importer mes achats.</p>
       ${!S.geminiKey ? '<p class="muted">Commence par ta clé Gemini dans ⚙️.</p>' : ''}
     </div>`;
@@ -315,7 +336,7 @@ function vWardrobe() {
     </div>
     <input class="i" id="q" placeholder="Chercher (marque, couleur, style…)" value="${esc(ui.q)}">
     <div class="chips" style="margin-top:8px">
-      ${['Tous', '★', ...CATS.map(c => c.k)].map(c => `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c === '★' ? '★ Favoris' : (CAT_EMOJI[c] ? CAT_EMOJI[c] + ' ' : '') + c}</button>`).join('')}
+      ${['Tous', '★', ...CATS.map(c => c.k)].map(c => `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c === '★' ? '★ Favoris' : c}</button>`).join('')}
     </div>
     <div id="grid">${gridHTML()}</div>`;
 }
@@ -326,7 +347,7 @@ function gridHTML() {
     .filter(i => !q || [i.name, i.brand, i.sub, ...(i.colors || []), ...(i.styles || [])].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if (!list.length) return '<p class="empty">Rien ici.</p>';
-  return `<div class="items">${list.map(i => `<div class="item" data-item="${i.id}">${thumb(i)}${i.fav ? '<span class="fav">⭐</span>' : ''}
+  return `<div class="items">${list.map((i, k) => `<div class="item tilt" style="--i:${Math.min(k, 16)}" data-item="${i.id}">${thumb(i)}${i.fav ? '<span class="fav">★</span>' : ''}
     <div class="nm">${esc(i.name)}<small>${esc(i.brand || i.sub || i.cat)}</small></div></div>`).join('')}</div>`;
 }
 
@@ -338,16 +359,16 @@ function vOutfits() {
   return `
     <div class="weather" id="weather"><span class="t">…</span><span class="muted">Météo ${esc(S.place)}</span></div>
     <div class="card">
-      <h2>Nouvelle mission</h2>
+      <h2>Nouvelle tenue</h2>
       <div class="chips">${OCCASIONS.map(o => `<button class="chip ${ui.occasion === o ? 'on' : ''}" data-occ="${o}">${o}</button>`).join('')}</div>
       ${anchor ? `<div class="row" style="margin:4px 0 8px"><span class="badge o">Avec : ${esc(anchor.name)}</span><button class="btn ghost sm" data-act="clear-anchor">✕</button></div>` : '<p class="muted" style="margin:0 0 8px">Astuce : ouvre une pièce dans la garde-robe → « Créer une tenue avec ».</p>'}
       <input class="i" id="ctx" placeholder="Précision (optionnel) : dîner chic, il pleut, look tout noir…" value="${esc(ui.context)}">
-      <button class="btn wide" style="margin-top:10px" data-act="gen-outfits" ${state.items.length < 3 ? 'disabled' : ''}>🥷 Composer 3 tenues</button>
+      <button class="btn wide" style="margin-top:10px" data-act="gen-outfits" ${state.items.length < 3 ? 'disabled' : ''}>Composer 3 tenues</button>
       ${state.items.length < 3 ? '<p class="muted">Ajoute au moins 3 pièces.</p>' : ''}
     </div>
     ${ui.busy.outfits ? '<div class="loader">Le styliste réfléchit…</div>' : ''}
     ${res ? res.map((o, k) => outfitCard(o, k, false)).join('') : ''}
-    ${saved.length ? `<h2 class="brush" style="font-size:24px;color:var(--orange);margin-top:18px">Tenues sauvegardées</h2>${saved.map((o, k) => outfitCard(o, k, true)).join('')}` : ''}`;
+    ${saved.length ? `<h2 style="font-size:30px;margin-top:26px">Tenues sauvegardées</h2>${saved.map((o, k) => outfitCard(o, k, true)).join('')}` : ''}`;
 }
 function outfitCard(o, k, saved) {
   const its = (o.itemIds || []).map(itemById).filter(Boolean);
@@ -355,14 +376,14 @@ function outfitCard(o, k, saved) {
     <h3>${esc(o.title)}</h3>
     <div class="collage">${its.map(i => `<div class="pc">${thumb(i, '')}<small>${esc(i.name)}</small></div>`).join('')}</div>
     <div class="why">${esc(o.why)}</div>
-    ${o.tip ? `<div class="tip">💡 ${esc(o.tip)}</div>` : ''}
-    ${o.missing ? `<div class="tip" style="border-color:var(--orange)">🛒 Il manque : ${esc(o.missing)}</div>` : ''}
+    ${o.tip ? `<div class="tip">${esc(o.tip)}</div>` : ''}
+    ${o.missing ? `<div class="tip">Il manque : ${esc(o.missing)}</div>` : ''}
     ${o.wornDates?.length ? `<p class="muted">Portée ${o.wornDates.length}× · dernière fois il y a ${daysAgo(o.wornDates.at(-1))} j</p>` : ''}
     <div class="row" style="margin-top:10px">
-      ${saved ? `<button class="btn sm" data-act="wear-outfit" data-id="${o.id}">✅ Portée aujourd'hui</button>
-                 <button class="btn ghost sm" data-act="del-outfit" data-id="${o.id}">🗑️</button>`
-              : `<button class="btn sm" data-act="save-outfit" data-k="${k}">💾 Sauvegarder</button>
-                 <button class="btn ghost sm" data-act="wear-new" data-k="${k}">✅ Je la porte</button>`}
+      ${saved ? `<button class="btn sm" data-act="wear-outfit" data-id="${o.id}">Portée aujourd'hui</button>
+                 <button class="btn ghost sm" data-act="del-outfit" data-id="${o.id}">Supprimer</button>`
+              : `<button class="btn sm" data-act="save-outfit" data-k="${k}">Sauvegarder</button>
+                 <button class="btn ghost sm" data-act="wear-new" data-k="${k}">Je la porte</button>`}
     </div></div>`;
 }
 async function paintWeather() {
@@ -406,27 +427,27 @@ function markWorn(ids) {
 try { ui.chat = JSON.parse(localStorage.getItem('vs_chat') || '[]'); } catch { ui.chat = []; }
 ui.chatImg = null;
 const QUICK = [
-  ['📸 Note ma tenue', 'photo', 'Note ma tenue sur 10 et dis-moi quoi changer avec mes pièces.'],
-  ['🛍️ Je l\'achète ?', 'photo', 'Je pense acheter cette pièce. Elle complète ma garde-robe ou c\'est un doublon ?'],
-  ['📐 Coupes pour ma morpho', '', 'Quelles coupes me vont le mieux vu ma morphologie, et lesquelles éviter ?'],
-  ['👟 Mes sneakers', '', 'Avec quoi porter chacune de mes paires de sneakers ?'],
+  ['Note ma tenue', 'photo', 'Note ma tenue sur 10 et dis-moi quoi changer avec mes pièces.'],
+  ['Je l\'achète ?', 'photo', 'Je pense acheter cette pièce. Elle complète ma garde-robe ou c\'est un doublon ?'],
+  ['Coupes pour ma morpho', '', 'Quelles coupes me vont le mieux vu ma morphologie, et lesquelles éviter ?'],
+  ['Mes sneakers', '', 'Avec quoi porter chacune de mes paires de sneakers ?'],
 ];
 function vStylist() {
   return `
-    ${!state.profile ? `<div class="card"><h2>Ton profil d'abord</h2><p class="muted" style="margin-top:0">Morpho, tailles, coupes préférées : 1 minute, et toutes les tenues et recos en tiennent compte.</p><button class="btn wide" data-act="profile">👤 Remplir mon profil</button></div>` : ''}
-    ${!ui.chat.length ? `<div class="card"><h2>Le sensei</h2><p class="muted" style="margin-top:0">Pose une question, envoie une photo de ta tenue pour une note, ou une pièce vue en magasin pour savoir si elle va avec ce que tu as.</p>
+    ${!state.profile ? `<div class="card"><h2>Ton profil d'abord</h2><p class="muted" style="margin-top:0">Morpho, tailles, coupes préférées : 1 minute, et toutes les tenues et recos en tiennent compte.</p><button class="btn wide" data-act="profile">Remplir mon profil</button></div>` : ''}
+    ${!ui.chat.length ? `<div class="card"><h2>Ton styliste</h2><p class="muted" style="margin-top:0">Pose une question, envoie une photo de ta tenue pour une note, ou une pièce vue en magasin pour savoir si elle va avec ce que tu as.</p>
       <div class="q-chips">${QUICK.map((q, k) => `<button class="chip" data-quick="${k}">${q[0]}</button>`).join('')}</div></div>` : `
       <div class="row" style="justify-content:space-between"><div class="q-chips">${QUICK.slice(0, 2).map((q, k) => `<button class="chip" data-quick="${k}">${q[0]}</button>`).join('')}</div><button class="btn ghost sm" data-act="clear-chat">Effacer</button></div>`}
     <div class="chat">${ui.chat.map(m => `<div class="msg ${m.r}">${m.img ? `<img src="${m.img}" alt="">` : ''}${esc(m.t)}</div>`).join('')}
-      ${ui.busy.chat ? '<div class="loader">Le sensei regarde…</div>' : ''}</div>`;
+      ${ui.busy.chat ? '<div class="loader">Le styliste regarde…</div>' : ''}</div>`;
 }
 function mountComposer() {
   const c = document.createElement('div');
   c.className = 'composer'; c.id = 'composer';
-  c.innerHTML = `<label class="icon-btn">📷<input type="file" accept="image/*" id="chatFile" hidden></label>
+  c.innerHTML = `<label class="icon-btn">${ICONS.camera}<input type="file" accept="image/*" id="chatFile" hidden></label>
     ${ui.chatImg ? `<img class="thumb" src="${ui.chatImg}" alt="">` : ''}
-    <input class="i" id="chatIn" placeholder="${ui.chatImg ? 'Ajoute une question (optionnel)' : 'Demande au sensei…'}" value="${esc(ui.chatDraft || '')}">
-    <button class="btn sm" id="chatSend">➤</button>`;
+    <input class="i" id="chatIn" placeholder="${ui.chatImg ? 'Ajoute une question (optionnel)' : 'Demande au styliste…'}" value="${esc(ui.chatDraft || '')}">
+    <button class="btn sm" id="chatSend">${ICONS.send}</button>`;
   document.body.appendChild(c);
   $('#chatFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -516,11 +537,11 @@ function vRecos() {
       <h2>Éclaireur</h2>
       <p class="muted" style="margin-top:0">Analyse tes marques, couleurs et trous de garde-robe, puis propose les pièces qui débloquent le plus de tenues.</p>
       <input class="i" id="recoFocus" placeholder="Optionnel : je cherche une veste d'hiver, budget 150 €…">
-      <button class="btn wide" style="margin-top:10px" data-act="gen-recos" ${state.items.length < 3 ? 'disabled' : ''}>🔍 Analyser ma garde-robe</button>
+      <button class="btn wide" style="margin-top:10px" data-act="gen-recos" ${state.items.length < 3 ? 'disabled' : ''}>Analyser ma garde-robe</button>
     </div>
     ${ui.busy.recos ? '<div class="loader">Analyse en cours…</div>' : ''}
     ${r ? `
-      <div class="card"><h3 class="brush" style="color:var(--orange2)">Ton style</h3><p style="margin:4px 0 0">${esc(r.profile)}</p>
+      <div class="card"><h3>Ton style</h3><p style="margin:4px 0 0">${esc(r.profile)}</p>
         ${r.colors ? `<p class="muted">Palette : ${esc(r.colors)}</p>` : ''}</div>
       ${(r.gaps || []).map(g => {
         const pairs = (g.pairsWith || []).map(itemById).filter(Boolean);
@@ -625,27 +646,27 @@ const emailsForPrompt = mails => mails.map((m, k) => `### EMAIL ${k}\nDe: ${m.fr
 function vMail() {
   const R = ui.mail;
   if (!S.googleClientId) return `
-    <div class="card"><h2>Le messager</h2>
+    <div class="card"><h2>Gmail</h2>
       <p>Connecte ton Gmail en lecture seule pour :</p>
       <ul><li>ajouter tout seul les vêtements que tu achètes en ligne,</li><li>repérer les promos des marques que tu portes,</li><li>trier les newsletters et ne garder que ce qui va avec ta garde-robe.</li></ul>
       <p class="muted">Il faut d'abord créer un Client ID Google (10 min, une seule fois).</p>
-      <button class="btn wide" data-act="settings">⚙️ Ouvrir les réglages</button></div>`;
+      <button class="btn wide" data-act="settings">Ouvrir les réglages</button></div>`;
   return `
     <div class="card"><div class="row"><h2 style="flex:1">Gmail</h2>
       ${gReady() ? '<span class="badge o">Connecté</span>' : '<button class="btn sm" data-act="g-connect">Se connecter</button>'}</div>
       <p class="muted" style="margin:4px 0 0">Lecture seule. Rien n'est envoyé ni supprimé. Les mails sont lus sur ton appareil puis résumés par Gemini.</p></div>
 
-    <div class="card"><h3 class="brush" style="color:var(--orange2)">📦 Importer mes achats</h3>
+    <div class="card"><h3>Importer mes achats</h3>
       <div class="row"><select class="i" id="pPeriod" style="flex:1"><option value="3m">3 derniers mois</option><option value="6m">6 derniers mois</option><option value="1y" selected>12 derniers mois</option><option value="2y">2 ans</option></select>
       <button class="btn" data-act="m-purchases" ${ui.busy.m ? 'disabled' : ''}>Lancer</button></div>
       ${mailBlock('purchases')}</div>
 
-    <div class="card"><h3 class="brush" style="color:var(--orange2)">🏷️ Promos de mes marques</h3>
+    <div class="card"><h3>Promos de mes marques</h3>
       <p class="muted" style="margin:0 0 8px">${brandsList().length ? 'Marques suivies : ' + esc(brandsList().join(', ')) : 'Ajoute des marques à tes pièces pour activer cette option.'}</p>
       <button class="btn wide" data-act="m-promos" ${ui.busy.m || !brandsList().length ? 'disabled' : ''}>Chercher les promos (21 derniers jours)</button>
       ${mailBlock('promos')}</div>
 
-    <div class="card"><h3 class="brush" style="color:var(--orange2)">✨ Nouveautés à mon style</h3>
+    <div class="card"><h3>Nouveautés à mon style</h3>
       <button class="btn wide" data-act="m-news" ${ui.busy.m || state.items.length < 3 ? 'disabled' : ''}>Trier mes newsletters (10 derniers jours)</button>
       ${mailBlock('news')}</div>`;
 }
@@ -672,7 +693,7 @@ function mailBlock(k) {
     if (!R.list.length) return `<p class="muted">Pas de promo trouvée pour tes marques (${R.scanned} mails lus).</p>`;
     return R.list.map(p => `<div class="reco promo"><div class="hd"><h3>${esc(p.brand)}</h3>${p.expires ? `<span class="badge">jusqu'au ${esc(p.expires)}</span>` : ''}</div>
       <div class="why">${esc(p.offer)}</div>${p.code ? `<p>Code : <span class="code">${esc(p.code)}</span></p>` : ''}
-      <div class="links">${p.id ? `<a target="_blank" rel="noopener" href="${mailLink(p.id)}">📜 Voir le mail</a>` : ''}</div></div>`).join('');
+      <div class="links">${p.id ? `<a target="_blank" rel="noopener" href="${mailLink(p.id)}">Voir le mail</a>` : ''}</div></div>`).join('');
   }
   if (k === 'news') {
     if (!R.list.length) return `<p class="muted">Rien qui colle vraiment à ta garde-robe (${R.scanned} mails lus). C'est aussi une info.</p>`;
@@ -682,7 +703,7 @@ function mailBlock(k) {
         <div class="g"><h3>${esc(p.name)}</h3><div class="row">${p.brand ? `<span class="badge">${esc(p.brand)}</span>` : ''}${p.price ? `<span class="badge o">${esc(p.price)}</span>` : ''}</div>
         <div class="why">${esc(p.why)}</div></div></div>
         ${pairs.length ? `<div class="collage">${pairs.map(i => `<div class="pc">${thumb(i, '')}<small>${esc(i.name)}</small></div>`).join('')}</div>` : ''}
-        <div class="links">${p.id ? `<a target="_blank" rel="noopener" href="${mailLink(p.id)}">📜 Voir le mail</a>` : ''}</div>${srcLinks(p.name, p.brand)}</div>`;
+        <div class="links">${p.id ? `<a target="_blank" rel="noopener" href="${mailLink(p.id)}">Voir le mail</a>` : ''}</div>${srcLinks(p.name, p.brand)}</div>`;
     }).join('');
   }
   return '';
@@ -828,7 +849,7 @@ function renderDetections(sh, canvas, items, manual) {
       state.items.push(ni);
       n++;
     }
-    await saveState(); closeSheet(); toast(`${n} pièce(s) ajoutée(s) ⚔️`); render();
+    await saveState(); closeSheet(); toast(`${n} pièce(s) ajoutée(s)`); render();
   };
 }
 
@@ -851,16 +872,21 @@ function openItem(id) {
   const slots = Object.keys(SLOTS);
   const isShoe = it.cat === 'Chaussures';
   const sh = openSheet(`
+    <div class="sub-eyebrow">${esc([it.brand, it.sub || it.cat].filter(Boolean).join(' · '))}</div>
     <h2>${esc(it.name)}</h2>
+    <div class="stage"><div class="flip tilt" id="flip">
+      <div class="face f" data-img="${slotKey(it.id, 'front')}" ${it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${CAT_EMOJI[it.cat] || ICONS.Haut}<span class="lbl">Face</span></div>
+      <div class="face b" data-img="${slotKey(it.id, 'back')}">${ICONS.back}<span class="hint">Ajoute la photo du dos ci-dessous</span><span class="lbl">Dos</span></div>
+    </div><div class="stage-hint">Touche pour retourner · glisse pour incliner</div></div>
     <div class="slots">${slots.map(sl => `<label class="slot">
-      <div class="ph" data-img="${slotKey(it.id, sl)}" ${sl === 'front' && it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${sl === 'front' ? CAT_EMOJI[it.cat] : sl === 'back' ? '🔄' : '🏷️'}</div>
+      <div class="ph" data-img="${slotKey(it.id, sl)}" ${sl === 'front' && it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${sl === 'front' ? (CAT_EMOJI[it.cat] || ICONS.Haut) : sl === 'back' ? ICONS.back : ICONS.label}</div>
       <span>${sl === 'back' && isShoe ? 'Arrière / semelle' : SLOTS[sl]}</span>
       <input type="file" accept="image/*" data-slot="${sl}" hidden></label>`).join('')}</div>
     <p class="muted" style="margin:4px 0 0">Touche Dos ou Étiquette pour ajouter la photo : l'IA complète la fiche.</p>
     <div class="status-line" id="slotStatus"></div>
     <div class="row" style="margin-top:10px">
-      <button class="btn sm" data-a="outfit">🥷 Créer une tenue avec</button>
-      <button class="btn ghost sm" data-a="worn">✅ Portée aujourd'hui</button>
+      <button class="btn sm" data-a="outfit">Créer une tenue avec</button>
+      <button class="btn ghost sm" data-a="worn">Portée aujourd'hui</button>
       <button class="btn ghost sm" data-a="fav">${it.fav ? '★ Favori' : '☆ Favori'}</button>
     </div>
     <p class="muted">Portée ${it.worn || 0}×${it.lastWorn ? ' · dernière fois il y a ' + daysAgo(it.lastWorn) + ' j' : ''}${it.source === 'gmail' ? ' · importée de Gmail' : ''}</p>
@@ -884,30 +910,33 @@ function openItem(id) {
     <label class="f">Notes</label><textarea class="i" id="e_notes">${esc(it.notes)}</textarea>
     <div class="row" style="margin-top:14px"><button class="btn" style="flex:1" data-a="save">Enregistrer</button><button class="btn danger" data-a="del">Supprimer</button></div>`);
   hydrateImages(sh);
+  const flip = $('#flip', sh);
+  flip.addEventListener('click', () => { if (!flip.dataset.dragged) flip.classList.toggle('back'); });
   sh.querySelectorAll('[data-season]').forEach(b => b.onclick = () => b.classList.toggle('on'));
   sh.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => { const on = b.classList.contains('on'); sh.querySelectorAll('[data-fit]').forEach(x => x.classList.remove('on')); if (!on) b.classList.add('on'); });
-  const fill = (sel, v) => { const el = $(sel, sh); if (el && v && (!el.value || el.dataset.ai)) { el.value = v; el.dataset.ai = 1; el.style.borderColor = 'var(--orange)'; } };
+  const fill = (sel, v) => { const el = $(sel, sh); if (el && v && (!el.value || el.dataset.ai)) { el.value = v; el.dataset.ai = 1; el.style.borderColor = 'var(--accent)'; } };
   sh.querySelectorAll('[data-slot]').forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; inp.value = ''; if (!f) return;
     const slot = inp.dataset.slot, st = $('#slotStatus', sh);
     const im = await fileToImage(f);
     const du = slot === 'label' ? scaled(im, 1400).toDataURL('image/jpeg', 0.85) : crop(scaled(im, 1400), null, 0);
     await setPhoto(it, slot, du); await saveState({sync: false});
-    const ph = sh.querySelector(`[data-img="${slotKey(it.id, slot)}"]`); ph.style.backgroundImage = `url("${du}")`; ph.textContent = '';
+    sh.querySelectorAll(`[data-img="${slotKey(it.id, slot)}"]`).forEach(ph => { ph.style.backgroundImage = `url("${du}")`; ph.querySelectorAll('svg').forEach(x => x.remove()); });
+    if (slot !== 'label') $('#flip', sh)?.classList.toggle('back', slot === 'back');
     if (!S.geminiKey) return;
     st.textContent = 'Analyse de la photo…'; st.className = 'status-line';
     try {
       const d = await analyzeSlot(it, slot, du);
       if (slot === 'back') { fill('#e_back', d.backNote); if (d.colors?.length) { $('#e_colors', sh).value = arr(d.colors).join(', '); } }
       if (slot === 'label') { fill('#e_brand', d.brand); fill('#e_model', d.model); fill('#e_size', d.size); fill('#e_mat', d.material); if (d.care) fill('#e_notes', 'Entretien : ' + d.care); }
-      st.textContent = '✓ Fiche complétée (champs en orange). Vérifie puis Enregistrer.'; st.className = 'status-line ok-t';
+      st.textContent = '✓ Fiche complétée (champs surlignés). Vérifie puis Enregistrer.'; st.className = 'status-line ok-t';
     } catch (e) { st.textContent = e.message; st.className = 'status-line err-t'; }
     saveState();
   });
   sh.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a === 'outfit') { ui.anchor = id; closeSheet(); setTab('outfits'); return; }
-    if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté ✅'); closeSheet(); render(); return; }
+    if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté'); closeSheet(); render(); return; }
     if (a === 'fav') { it.fav = !it.fav; it.updatedAt = now(); await saveState(); e.target.textContent = it.fav ? '★ Favori' : '☆ Favori'; render(); return; }
     if (a === 'del') {
       if (!confirm(`Supprimer « ${it.name} » ?`)) return;
@@ -1027,7 +1056,7 @@ async function syncNow({manual = false} = {}) {
     }
     await idb.set('state', state);
     setDot('ok');
-    if (manual) toast('Synchro OK ✅');
+    if (manual) toast('Synchronisé');
     if (ui.tab === 'wardrobe' && !$('.sheet-bg')) render();
   } catch (e) {
     setDot('err');
@@ -1040,8 +1069,8 @@ async function syncNow({manual = false} = {}) {
 function openSettings() {
   const sh = openSheet(`
     <h2>Réglages</h2>
-    <button class="btn wide ghost" data-a="profile" style="margin-bottom:10px">👤 Profil de style</button>
-    <div class="card" style="margin-top:0"><h3>🔑 Clé Gemini</h3>
+    <button class="btn wide ghost" data-a="profile" style="margin-bottom:10px">Profil de style</button>
+    <div class="card" style="margin-top:0"><h3>Clé Gemini</h3>
       <input class="i" type="password" id="s_gem" value="${esc(S.geminiKey)}" placeholder="AIza…" autocomplete="off">
       <div class="row" style="margin-top:8px"><button class="btn sm ghost" data-a="test-gem">Tester</button><span class="status-line" id="gemStatus"></span></div>
       <details class="help"><summary>Créer la clé</summary><ol>
@@ -1049,11 +1078,11 @@ function openSettings() {
         <li>Crée un projet dédié « GARDE-ROBE » pour ne pas manger le quota de PDM ou Hammerspoon.</li>
         <li>Colle la clé ici.</li></ol></details></div>
 
-    <div class="card"><h3>🔄 Synchro entre appareils (GitHub)</h3>
+    <div class="card"><h3>Synchro entre appareils</h3>
       <label class="f">Token GitHub</label><input class="i" type="password" id="s_tok" value="${esc(S.ghToken)}" placeholder="github_pat_…" autocomplete="off">
       <div class="grid2"><div><label class="f">Compte</label><input class="i" id="s_own" value="${esc(S.ghOwner)}"></div>
       <div><label class="f">Dépôt privé</label><input class="i" id="s_repo" value="${esc(S.ghRepo)}"></div></div>
-      <label class="row" style="margin-top:10px;font-size:13px;flex-wrap:nowrap"><input type="checkbox" id="s_sk" ${S.syncKeys ? 'checked' : ''} style="accent-color:var(--orange);width:18px;height:18px">Synchroniser aussi la clé Gemini et le Client ID (sur un nouvel appareil, seul le token suffit)</label>
+      <label class="row" style="margin-top:10px;font-size:13px;flex-wrap:nowrap"><input type="checkbox" id="s_sk" ${S.syncKeys ? 'checked' : ''} style="accent-color:var(--ink);width:18px;height:18px">Synchroniser aussi la clé Gemini et le Client ID (sur un nouvel appareil, seul le token suffit)</label>
       <button class="btn sm" style="margin-top:8px" data-a="sync">Synchroniser maintenant</button>
       <details class="help"><summary>Créer le dépôt et le token (une fois)</summary><ol>
         <li>github.com/new → nom <b>garde-robe-data</b> → <b>Private</b> → Create.</li>
@@ -1061,7 +1090,7 @@ function openSettings() {
         <li>Repository access : Only select → garde-robe-data. Permissions → Contents : <b>Read and write</b>. Expiration : 1 an.</li>
         <li>Generate, copie, colle ici. Fais pareil sur ton Mac avec le même token.</li></ol></details></div>
 
-    <div class="card"><h3>📜 Gmail (Client ID Google)</h3>
+    <div class="card"><h3>Gmail · Client ID Google</h3>
       <input class="i" id="s_cid" value="${esc(S.googleClientId)}" placeholder="xxxx.apps.googleusercontent.com">
       <details class="help"><summary>Créer le Client ID (10 min)</summary><ol>
         <li>console.cloud.google.com → projet GARDE-ROBE (le même que la clé Gemini).</li>
@@ -1072,14 +1101,14 @@ function openSettings() {
         <li>Copie le Client ID ici.</li></ol>
         <p>En mode test, Google redemande la connexion environ toutes les heures. Normal.</p></details></div>
 
-    <div class="card"><h3>🌦️ Météo</h3>
-      <div class="row"><input class="i" id="s_place" value="${esc(S.place)}" style="flex:1"><button class="btn sm ghost" data-a="geo">📍 Ma position</button></div>
+    <div class="card"><h3>Météo</h3>
+      <div class="row"><input class="i" id="s_place" value="${esc(S.place)}" style="flex:1"><button class="btn sm ghost" data-a="geo">Ma position</button></div>
       <p class="status-line" id="geoStatus">${S.lat.toFixed(3)}, ${S.lon.toFixed(3)}</p></div>
 
-    <div class="card"><h3>🔍 Sources des recos</h3>
-      ${[['srcBrand', 'Sites des marques'], ['srcZalando', 'Zalando'], ['srcVinted', 'Vinted']].map(([k, l]) => `<label class="row" style="margin:6px 0"><input type="checkbox" id="s_${k}" ${S[k] ? 'checked' : ''} style="accent-color:var(--orange);width:18px;height:18px">${l}</label>`).join('')}</div>
+    <div class="card"><h3>Sources des recos</h3>
+      ${[['srcBrand', 'Sites des marques'], ['srcZalando', 'Zalando'], ['srcVinted', 'Vinted']].map(([k, l]) => `<label class="row" style="margin:6px 0"><input type="checkbox" id="s_${k}" ${S[k] ? 'checked' : ''} style="accent-color:var(--ink);width:18px;height:18px">${l}</label>`).join('')}</div>
 
-    <div class="card"><h3>💾 Sauvegarde</h3>
+    <div class="card"><h3>Sauvegarde</h3>
       <div class="row"><button class="btn sm ghost" data-a="export">Exporter (JSON)</button><label class="btn sm ghost">Importer<input type="file" accept="application/json" id="s_imp" hidden></label></div></div>
 
     <button class="btn wide" data-a="save">Enregistrer</button>`);
@@ -1148,9 +1177,9 @@ document.addEventListener('click', e => {
     'clear-chat': () => { ui.chat = []; try { localStorage.removeItem('vs_chat'); } catch {} render(); },
     'clear-anchor': () => { ui.anchor = null; render(); },
     'gen-outfits': genOutfits,
-    'save-outfit': async () => { const o = ui.outfitsResult[k]; state.outfits.push({...o, id: uid(), occasion: ui.occasion, createdAt: now(), updatedAt: now(), wornDates: []}); ui.outfitsResult.splice(k, 1); await saveState(); toast('Sauvegardée 💾'); render(); },
-    'wear-new': async () => { const o = ui.outfitsResult[k]; markWorn(o.itemIds); state.outfits.push({...o, id: uid(), occasion: ui.occasion, createdAt: now(), updatedAt: now(), wornDates: [now()]}); ui.outfitsResult.splice(k, 1); await saveState(); toast('Bonne mission 🥷'); render(); },
-    'wear-outfit': async () => { const o = state.outfits.find(x => x.id === oid); if (!o) return; markWorn(o.itemIds); o.wornDates = [...(o.wornDates || []), now()]; o.updatedAt = now(); await saveState(); toast('Noté ✅'); render(); },
+    'save-outfit': async () => { const o = ui.outfitsResult[k]; state.outfits.push({...o, id: uid(), occasion: ui.occasion, createdAt: now(), updatedAt: now(), wornDates: []}); ui.outfitsResult.splice(k, 1); await saveState(); toast('Tenue sauvegardée'); render(); },
+    'wear-new': async () => { const o = ui.outfitsResult[k]; markWorn(o.itemIds); state.outfits.push({...o, id: uid(), occasion: ui.occasion, createdAt: now(), updatedAt: now(), wornDates: [now()]}); ui.outfitsResult.splice(k, 1); await saveState(); toast('Bonne journée'); render(); },
+    'wear-outfit': async () => { const o = state.outfits.find(x => x.id === oid); if (!o) return; markWorn(o.itemIds); o.wornDates = [...(o.wornDates || []), now()]; o.updatedAt = now(); await saveState(); toast('Noté'); render(); },
     'del-outfit': async () => { if (!confirm('Supprimer cette tenue ?')) return; state.outfits = state.outfits.filter(x => x.id !== oid); state.tomb[oid] = now(); await saveState(); render(); },
     'gen-recos': genRecos,
     'g-connect': async () => { try { await gmailConnect(); toast('Gmail connecté'); render(); } catch (err) { toast(err.message, 4000); } },
@@ -1168,6 +1197,41 @@ $('#filePick').onchange = e => { const f = e.target.files[0]; e.target.value = '
 $('#btnSettings').onclick = openSettings;
 $('#syncDot').onclick = () => syncNow({manual: true});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+
+/* ---------- inclinaison 3D au toucher ---------- */
+(() => {
+  let el = null, sx = 0, sy = 0, moved = false;
+  const max = () => el?.classList.contains('flip') ? 18 : 10;
+  const set = (x, y) => {
+    const r = el.getBoundingClientRect();
+    const px = Math.min(1, Math.max(0, (x - r.left) / r.width)), py = Math.min(1, Math.max(0, (y - r.top) / r.height));
+    const t = el.classList.contains('flip') ? el : el.querySelector('.ph') || el;
+    t.style.setProperty('--ry', ((px - .5) * 2 * max()).toFixed(2) + 'deg');
+    t.style.setProperty('--rx', ((.5 - py) * 2 * max()).toFixed(2) + 'deg');
+    t.style.setProperty('--gx', (px * 100) + '%'); t.style.setProperty('--gy', (py * 100) + '%');
+  };
+  const reset = () => {
+    if (!el) return;
+    const t = el.classList.contains('flip') ? el : el.querySelector('.ph') || el;
+    el.classList.remove('tilting'); t.style.removeProperty('--rx'); t.style.removeProperty('--ry');
+    const e = el; setTimeout(() => delete e.dataset.dragged, 50); el = null;
+  };
+  document.addEventListener('pointerdown', e => {
+    const t = e.target.closest('.tilt'); if (!t) return;
+    el = t; sx = e.clientX; sy = e.clientY; moved = false; el.classList.add('tilting'); set(e.clientX, e.clientY);
+  }, {passive: true});
+  document.addEventListener('pointermove', e => {
+    if (!el) {
+      if (e.pointerType !== 'mouse') return;
+      const t = e.target.closest('.item.tilt'); if (!t) return;
+      el = t; el.classList.add('tilting');
+    }
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12 && el.classList.contains('flip')) { moved = true; el.dataset.dragged = 1; }
+    set(e.clientX, e.clientY);
+  }, {passive: true});
+  ['pointerup', 'pointercancel'].forEach(n => document.addEventListener(n, reset, {passive: true}));
+  document.addEventListener('pointerout', e => { if (el && e.pointerType === 'mouse' && !el.contains(e.relatedTarget)) reset(); }, {passive: true});
+})();
 
 /* ---------- démarrage ---------- */
 (async () => {

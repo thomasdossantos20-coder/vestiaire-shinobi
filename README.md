@@ -1,4 +1,4 @@
-# Vestiaire Shinobi
+# Vestiaire
 
 Garde-robe perso : photos → fiches automatiques (Gemini), tenues du jour selon la météo, recos d'achat, import Gmail des achats et promos.
 
