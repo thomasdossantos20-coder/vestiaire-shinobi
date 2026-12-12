@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vestiaire">
+<title>Vestiaire Shinobi</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="grow">
+    <h1 id="title">Garde-robe</h1>
+    <div class="sub" id="subtitle">L'armurerie</div>
+  </div>
+  <span class="sync-dot" id="syncDot" title="Synchro"></span>
+  <button class="icon-btn" id="btnSettings" aria-label="Réglages">⚙️</button>
+</header>
+
+<main id="main"></main>
+
+<button class="fab" id="fab" aria-label="Ajouter des vêtements">+</button>
+<input type="file" id="filePick" accept="image/*" hidden>
+
+<nav class="tabs">
+  <button data-tab="wardrobe" class="on"><span class="ic">🧥</span>Garde-robe</button>
+  <button data-tab="outfits"><span class="ic">🥷</span>Tenues</button>
+  <button data-tab="stylist"><span class="ic">🎎</span>Styliste</button>
+  <button data-tab="recos"><span class="ic">🔍</span>Recos</button>
+  <button data-tab="mail"><span class="ic">📜</span>Mails</button>
+</nav>
+
+<div id="sheetRoot"></div>
+<script src="app.js"></script>
+</body>
+</html>
