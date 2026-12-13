@@ -575,7 +575,8 @@ function pageImages(html, pageUrl) {
   const bad = /chip|logo|icon|sprite|banner|flag|payment|avatar|badge|placeholder|swatch|favicon|social|footer|header|promo|cms|_xs\.|50x50|32x32|1x1/i;
   const worn = /model|look|lifestyle|editorial|worn|campaign|\/sub\/|_sub\d|feature/i;
   const withId = all.filter(u => idTok && u.includes(idTok) && !bad.test(u));
-  const rest = withId.length ? [] : [...og, ...all].filter(u => !bad.test(u));
+  // sans identifiant produit dans les URL (ex Zalando), la galerie est en haut de page : on garde les premières images, pas les suggestions plus bas
+  const rest = withId.length ? [] : [...og, ...all.filter(u => !bad.test(u)).slice(0, 10)];
   const seen = new Set(), list = [];
   [...packs, ...withId.filter(u => !worn.test(u)), ...withId.filter(u => worn.test(u)), ...rest].forEach(u => {
     const k = u.split('?')[0]; if (!seen.has(k)) { seen.add(k); list.push(u); }
