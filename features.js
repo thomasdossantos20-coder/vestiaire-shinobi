@@ -568,12 +568,16 @@ function pageImages(html, pageUrl) {
   const og = [...html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image)["'][^>]*content=["']([^"']+)["']|<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/gi)].map(m => dec(m[1] || m[2]));
   const all = [...html.matchAll(/https?:(?:\/|\\\/){2}[^"'\s<>()]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>()]*)?/gi)].map(m => dec(m[0]));
   const idTok = (pageUrl.match(/\d{5,}/) || [])[0];
+  // photos produit à plat : les vignettes de coloris (".../chip/xxx_chip.jpg") ont souvent une version grand format (".../item/xxx.jpg")
+  const packs = all.filter(u => /\/chip\/[^/]+_chip\.(jpe?g|png|webp)/i.test(u)).map(u => u.replace('/chip/', '/item/').replace(/_chip(\.\w+)/, '$1'));
   const bad = /chip|logo|icon|sprite|banner|flag|payment|avatar|badge|placeholder|swatch|favicon|social|footer|header|promo|_xs\.|50x50|32x32|1x1/i;
-  const seen = new Set(), out = [];
-  [...og, ...all.filter(u => idTok && u.includes(idTok)), ...all].forEach(u => {
-    const k = u.split('?')[0]; if (seen.has(k) || bad.test(u)) return; seen.add(k); out.push(u);
+  const worn = /model|look|lifestyle|editorial|worn|campaign|\/sub\/|_sub\d|_3x4/i;
+  const seen = new Set(), list = [];
+  [...packs, ...og, ...all.filter(u => idTok && u.includes(idTok)), ...all].forEach(u => {
+    const k = u.split('?')[0]; if (seen.has(k) || (bad.test(u) && !packs.includes(u))) return; seen.add(k); list.push(u);
   });
-  return out.slice(0, 18);
+  // à plat d'abord, photos portées ensuite
+  return [...list.filter(u => !worn.test(u)), ...list.filter(u => worn.test(u))].slice(0, 30);
 }
 async function findOfficial(it, onMsg) {
   const q = [it.brand, it.model || it.name, (it.colors || [])[0], it.cat === 'Chaussures' ? '' : 'homme'].filter(Boolean).join(' ');
@@ -601,7 +605,7 @@ async function openOfficial(it, kind) {
     msg('Vérification des photos…');
     const blocks = [];
     for (const p of pages) {
-      const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean).slice(0, 9);
+      const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean).slice(0, 24);
       if (ok.length) blocks.push({...p, ok});
     }
     $('#ofl', sh)?.remove();
