@@ -60,7 +60,11 @@ JSON : {${WISH_SCHEMA}}`});
     const t = now();
     const w = {...normItem(d), id: uid(), ref: d.ref || d.barcode || '', price: d.price || '', store: d.store || '', size: d.size || '',
       target: '', notes: text && !file ? text : '', prio: false, createdAt: t, updatedAt: t};
-    if (big) await setPhoto(w, 'front', Array.isArray(d.box_2d) ? crop(big, d.box_2d, 0.04, 900) : scaled(im, 900).toDataURL('image/jpeg', 0.82));
+    if (big) {
+      let ph = Array.isArray(d.box_2d) ? crop(big, d.box_2d, 0.04, 900) : scaled(im, 900).toDataURL('image/jpeg', 0.82);
+      if (S.cutout) ph = await cutoutSafe(ph, m => { const l = $('.loader'); if (l) l.textContent = m; });
+      await setPhoto(w, 'front', ph);
+    }
     state.wish = [...(state.wish || []), w];
     await saveState(); ui.busy.wish = false; render(); toast('Ajouté à tes envies');
     openWish(w.id);
@@ -111,7 +115,8 @@ function openWish(id) {
     if (a === 'prio') { w.prio = !w.prio; w.updatedAt = now(); await saveState(); e.target.closest('button').textContent = w.prio ? '★ Priorité' : '☆ Priorité'; render(); }
     if (a === 'photo') {
       const f = await pickImage(); if (!f) return;
-      const du = scaled(await fileToImage(f), 900).toDataURL('image/jpeg', 0.82);
+      let du = scaled(await fileToImage(f), 900).toDataURL('image/jpeg', 0.82);
+      if (S.cutout) du = await cutoutSafe(du, m => toast(m, 1500));
       await setPhoto(w, 'front', du); await saveState();
       const ph = $('[data-img]', sh); ph.style.backgroundImage = `url("${du}")`; ph.querySelectorAll('svg').forEach(x => x.remove()); render();
     }
@@ -457,6 +462,83 @@ JSON : {"title":"","description":"","condition":"","price":"","range":"","catego
       <a class="btn wide" style="margin-top:8px;text-decoration:none" target="_blank" rel="noopener" href="https://www.vinted.fr/items/new">Ouvrir Vinted</a>`;
     sh.onclick = e => { const b = e.target.closest('[data-copy]'); if (b) copyText($('#' + b.dataset.copy, sh).textContent, b); };
   } catch (e) { $('.loader', sh).outerHTML = `<p class="err-t">${esc(e.message)}</p>`; }
+}
+
+/* ---------- fond blanc (détourage sur l'appareil) ---------- */
+let bgLib = null;
+const bgLoad = () => bgLib || (bgLib = import('./lib/bg.mjs').catch(e => { bgLib = null; throw e; }));
+async function cutout(dataUrl, onMsg) {
+  onMsg?.('Préparation du détourage…');
+  const {removeBackground} = await bgLoad();
+  const blob = await (await fetch(dataUrl)).blob();
+  let dl = false;
+  const out = await removeBackground(blob, {publicPath: new URL('bgdata/', location.href).href, model: 'small', output: {format: 'image/png'},
+    progress: (k, a, b) => { if (String(k).startsWith('fetch') && b > 2e6) { dl = true; onMsg?.(`Téléchargement du modèle (une seule fois) ${Math.round(a / b * 100)} %`); } else if (!dl || a >= b) onMsg?.('Détourage…'); }});
+  const im = await createImageBitmap(out);
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1, on = 0, tot = 0;
+  for (let y = 0; y < c.height; y += 2) for (let xx = 0; xx < c.width; xx += 2) {
+    tot++; if (d[(y * c.width + xx) * 4 + 3] > 60) { on++; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0 || on / tot < 0.03) throw new Error('Aucune pièce détectée sur la photo');
+  const bw = x1 - x0 + 2, bh = y1 - y0 + 2, W = 900, H = 1125, pad = 0.09;
+  const s = Math.min(W * (1 - 2 * pad) / bw, H * (1 - 2 * pad) / bh);
+  const o = document.createElement('canvas'); o.width = W; o.height = H;
+  const ox = o.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, W, H);
+  ox.shadowColor = 'rgba(22,21,15,.13)'; ox.shadowBlur = 36; ox.shadowOffsetY = 16;
+  ox.drawImage(c, x0, y0, bw, bh, (W - bw * s) / 2, (H - bh * s) / 2, bw * s, bh * s);
+  return o.toDataURL('image/jpeg', 0.88);
+}
+async function cutoutSafe(dataUrl, onMsg) {
+  try { return await cutout(dataUrl, onMsg); }
+  catch (e) { console.warn('cutout', e); onMsg?.('Fond blanc impossible sur cette photo, photo d\'origine gardée'); return dataUrl; }
+}
+async function cutoutItem(it, sh) {
+  const st = $('#slotStatus', sh); let n = 0;
+  for (const sl of ['front', 'back', 'detail', 'detail2']) {
+    const key = slotKey(it.id, sl), du = await getImg(key); if (!du) continue;
+    try {
+      const out = await cutout(du, m => { st.textContent = `${SLOTS[sl]} · ${m}`; st.className = 'status-line'; });
+      await setPhoto(it, sl, out); n++;
+      sh.querySelectorAll(`[data-img="${key}"]`).forEach(ph => { ph.style.backgroundImage = `url("${out}")`; });
+    } catch (e) { st.textContent = `${SLOTS[sl]} : ${e.message}`; st.className = 'status-line err-t'; }
+  }
+  if (n) { await saveState(); st.textContent = `✓ ${n} photo(s) sur fond blanc`; st.className = 'status-line ok-t'; render(); }
+}
+async function cutoutAll(st, btn) {
+  if (btn) btn.disabled = true;
+  const list = [...state.items, ...(state.wish || [])].filter(i => !i.cut);
+  let k = 0;
+  for (const it of list) {
+    k++;
+    for (const sl of ['front', 'back', 'detail', 'detail2']) {
+      const key = slotKey(it.id, sl), du = await getImg(key); if (!du) continue;
+      try { const out = await cutout(du, m => { st.textContent = `${k}/${list.length} ${it.name} · ${m}`; }); await setPhoto(it, sl, out); } catch {}
+    }
+    it.cut = true;
+  }
+  await saveState(); st.textContent = `✓ ${list.length} pièce(s) traitée(s)`; st.className = 'status-line ok-t';
+  if (btn) btn.disabled = false; render();
+}
+function sizeHint(cat) {
+  const p = state.profile || {};
+  return cat === 'Bas' ? (p.sizeBottom || '') : cat === 'Chaussures' ? (p.shoe || '') : (p.sizeTop || '');
+}
+function missingHTML(it) {
+  const isShoe = it.cat === 'Chaussures', acc = it.cat === 'Accessoire';
+  const miss = [];
+  if (!it.size && !acc) miss.push(['e_size', isShoe ? 'pointure' : 'taille']);
+  if (!it.fit && !isShoe && !acc) miss.push(['fitchips', 'coupe']);
+  if (!it.material) miss.push(['e_mat', 'matière']);
+  if (!it.rev?.back && !it.backNote) miss.push(['backslot', 'dos (photo seulement s\'il y a un motif)']);
+  if (!miss.length) return '';
+  const opts = isShoe ? ['39', '40', '41', '42', '43', '44', '45'] : it.cat === 'Bas' ? ['XS', 'S', 'M', 'L', 'XL', '28', '30', '32', '34'] : ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+  return `<div class="todo"><b>À compléter</b>
+    <div class="todo-l">${miss.map(([id, l]) => `<button class="chip" data-a="goto" data-goto="${id}">${l}</button>`).join('')}</div>
+    ${!it.size && !acc ? `<div class="todo-sz"><span class="muted">${isShoe ? 'Pointure' : 'Taille'} :</span>${opts.map(o => `<button class="chip" data-a="sz" data-sz="${o}">${o}</button>`).join('')}</div>` : ''}
+  </div>`;
 }
 
 /* ---------- actions (appelées par le gestionnaire de clics principal) ---------- */

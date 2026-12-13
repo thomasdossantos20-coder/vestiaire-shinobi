@@ -281,3 +281,13 @@ details.card summary::-webkit-details-marker{display:none}
 .cbox{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;font-size:14px;white-space:pre-wrap}
 .copy .btn{position:absolute;right:8px;top:30px;padding:6px 12px;font-size:12px}
 .copy .cbox{padding-right:90px}
+
+/* fond blanc type boutique */
+.item .ph[style*="background-image"],.flip .face[style*="background-image"],.slot .ph[style*="background-image"],.collage .pc div[style*="background-image"],.ct[style*="background-image"],.day .mini div[style*="background-image"]{background-color:#fff}
+.slots{grid-template-columns:repeat(5,1fr);gap:8px}
+.slot{font-size:11px}
+.todo{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;margin:14px 0 4px;box-shadow:var(--sh-1);animation:rise .4s var(--ease) both}
+.todo b{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.todo-l,.todo-sz{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.todo-sz .muted{margin-right:2px}
+.todo .chip{padding:6px 12px;font-size:12.5px}

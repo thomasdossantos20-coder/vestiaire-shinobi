@@ -26,7 +26,7 @@ const ICONS = {
 const CAT_EMOJI = Object.fromEntries(CATS.map(c => [c.k, ICONS[c.k]]));
 const SEASONS = ['Printemps', 'Été', 'Automne', 'Hiver'];
 const FITS = ['Slim', 'Regular', 'Droit', 'Oversize', 'Boxy', 'Large', 'Cropped', 'Ajusté'];
-const SLOTS = {front: 'Face', back: 'Dos', label: 'Étiquette'};
+const SLOTS = {front: 'Face', back: 'Dos', label: 'Étiquette', detail: 'Détail', detail2: 'Détail 2'};
 const MORPHOS = ['Fin', 'Athlétique', 'Musclé', 'Moyen', 'Fort'];
 const STYLE_TAGS = ['Streetwear', 'Casual', 'Chic', 'Old money', 'Sport', 'Techwear', 'Minimal', 'Vintage', 'Workwear'];
 const OCCASIONS = ['Cours', 'Week-end', 'Soirée', 'Date', 'Sport', 'Pro / entretien', 'Cérémonie'];
@@ -40,7 +40,7 @@ const TABS = {
 };
 const DEFAULT_SETTINGS = {
   geminiKey: '', googleClientId: '', ghToken: '', ghOwner: 'thomasdossantos20-coder', ghRepo: 'garde-robe-data',
-  place: 'La Défense', lat: 48.892, lon: 2.236, srcBrand: true, srcZalando: true, srcVinted: true, syncKeys: true
+  place: 'La Défense', lat: 48.892, lon: 2.236, srcBrand: true, srcZalando: true, srcVinted: true, syncKeys: true, cutout: true
 };
 
 /* ---------- utilitaires ---------- */
@@ -221,7 +221,7 @@ function wardrobeBrief() {
   return state.items.map(i => ({
     id: i.id, n: i.name, c: i.cat, s: i.sub || undefined, col: (i.colors || []).join('/'),
     b: i.brand || undefined, m: i.model || undefined, fit: i.fit || undefined,
-    pat: [i.pattern, i.backNote].filter(Boolean).join(' / ') || undefined, st: (i.styles || []).join(',') || undefined,
+    pat: i.pattern || undefined, dos: i.backNote || (i.rev?.back ? undefined : 'uni'), det: i.detailNote || undefined, st: (i.styles || []).join(',') || undefined,
     sea: (i.seasons || []).join(',') || undefined, w: i.worn || 0,
     lw: i.lastWorn ? daysAgo(i.lastWorn) : undefined
   }));
@@ -414,7 +414,8 @@ ${ui.anchor ? 'Pièce imposée dans chaque tenue : id ' + ui.anchor : ''}
 Règles :
 - Utilise UNIQUEMENT des id présents dans la liste.
 - Une tenue = un haut + un bas (ou une pièce "Tenue"), plus chaussures et veste si disponibles et utiles avec la météo.
-- Couleurs et styles cohérents. Évite de reposer des pièces portées il y a moins de 3 jours. Fais sortir les pièces peu portées.
+- Couleurs et styles cohérents. Tiens compte des couleurs du dos (dos) et des détails (det, ex broderie, poche) pour créer des rappels de couleur entre les pièces. Une pièce sans photo du dos a un dos uni.
+- Évite de reposer des pièces portées il y a moins de 3 jours. Fais sortir les pièces peu portées.
 - Si une pièce absente rendrait la tenue nettement meilleure, nomme-la dans "missing" (sinon ""). Si une pièce de sa liste d'envies fait l'affaire, mets son id dans "wishId" et nomme-la dans "missing".
 - Ton direct, phrases courtes, en français. Pas de superlatifs creux.
 Réponds en JSON : {"outfits":[{"title":"nom court","itemIds":["id"],"why":"1-2 phrases","tip":"conseil de portée (rentrer, retrousser, accessoire)","missing":"","wishId":""}]}`;
@@ -843,20 +844,28 @@ function renderDetections(sh, canvas, items, manual) {
       <div class="g"><input class="i" data-dn="${j}" value="${esc(it.name)}" style="padding:8px">
         <div class="grid2" style="margin-top:6px"><select class="i" data-dc="${j}" style="padding:8px">${CATS.map(c => `<option ${c.k === it.cat ? 'selected' : ''}>${c.k}</option>`).join('')}</select>
         <input class="i" data-db="${j}" value="${esc(it.brand)}" placeholder="Marque" style="padding:8px"></div>
+        <div class="grid2" style="margin-top:6px"><input class="i" data-ds="${j}" value="${esc(it.size || '')}" placeholder="Taille ${esc(sizeHint(it.cat))}" style="padding:8px">
+        ${it.cat === 'Chaussures' || it.cat === 'Accessoire' ? '<span></span>' : `<select class="i" data-df="${j}" style="padding:8px"><option value="">Coupe</option>${FITS.map(f => `<option ${f === it.fit ? 'selected' : ''}>${f}</option>`).join('')}</select>`}</div>
         <div class="muted" style="margin-top:4px">${esc([it.model, (it.colors || []).join('/'), it.fit, it.pattern !== 'uni' && it.pattern, it.material].filter(Boolean).join(' · '))}</div></div></div>`).join('')}</div>
-    <p class="muted">Ensuite, ouvre chaque pièce pour ajouter le dos (motif) et l'étiquette (marque, taille, matière).</p>
+    <p class="muted">Ensuite, ouvre chaque pièce pour ajouter le dos si elle a un motif derrière, et l'étiquette. Sans photo du dos, il est considéré uni.</p>
+    <div class="status-line" id="detStatus"></div>
     <button class="btn wide" style="margin-top:12px" id="addDet">Ajouter à la garde-robe</button>`;
   sh.querySelector('[data-close]').onclick = closeSheet;
   sh.querySelector('#addDet').onclick = async () => {
     const t = now(); let n = 0;
-    for (const [j, it] of items.entries()) {
-      if (!sh.querySelector(`[data-d="${j}"]`).checked) continue;
+    const btn = sh.querySelector('#addDet'), st = sh.querySelector('#detStatus');
+    btn.disabled = true;
+    const picked = [...items.entries()].filter(([j]) => sh.querySelector(`[data-d="${j}"]`).checked);
+    for (const [j, it] of picked) {
       const ni = {id: uid(), name: sh.querySelector(`[data-dn="${j}"]`).value.trim() || it.name,
         cat: sh.querySelector(`[data-dc="${j}"]`).value, sub: it.sub, colors: it.colors,
         brand: sh.querySelector(`[data-db="${j}"]`).value.trim(), material: it.material, seasons: it.seasons,
-        styles: it.styles, model: it.model, colorway: it.colorway, fit: it.fit, pattern: it.pattern,
+        styles: it.styles, model: it.model, colorway: it.colorway, pattern: it.pattern,
+        size: sh.querySelector(`[data-ds="${j}"]`).value.trim(), fit: sh.querySelector(`[data-df="${j}"]`)?.value ?? it.fit,
         notes: '', fav: false, worn: 0, source: 'photo', createdAt: t + j, updatedAt: t};
-      await setPhoto(ni, 'front', it.crop);
+      let ph = it.crop;
+      if (S.cutout) ph = await cutoutSafe(it.crop, m => { st.textContent = `${n + 1}/${picked.length} · ${m}`; });
+      await setPhoto(ni, 'front', ph);
       state.items.push(ni);
       n++;
     }
@@ -872,6 +881,8 @@ async function analyzeSlot(it, slot, dataUrl) {
   parts.push({text: slot === 'back' ? 'Photo du DOS de la même pièce :' : slot === 'label' ? "Photo de l'ÉTIQUETTE (col, languette ou intérieur) :" : 'Photo de la pièce :'}, imgPart(dataUrl));
   const ask = slot === 'back'
     ? `Décris le dos. JSON : {"backNote":"motif/imprimé/texte du dos en quelques mots, ou \"uni\"","colors":["toutes les couleurs de la pièce, face et dos"],"pattern":"motif global"}`
+    : slot === 'detail' || slot === 'detail2'
+    ? `Photo d'un DÉTAIL de la pièce (broderie, poche, logo, bouton, couture…). JSON : {"detailNote":"description courte avec emplacement et couleur, ex \"broderie bleue sur la poche arrière\"","colors":["couleurs visibles sur ce détail"]}`
     : slot === 'label'
     ? `Lis l'étiquette. JSON : {"brand":"","model":"modèle ou référence si lisible (ex code style sneakers)","size":"","material":"composition (ex 100% coton)","care":"entretien court si lisible"} — laisse "" ce qui n'est pas lisible.`
     : `JSON : {${ITEM_SCHEMA}}`;
@@ -889,17 +900,19 @@ function openItem(id) {
       <div class="face f" data-img="${slotKey(it.id, 'front')}" ${it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${CAT_EMOJI[it.cat] || ICONS.Haut}<span class="lbl">Face</span></div>
       <div class="face b" data-img="${slotKey(it.id, 'back')}">${ICONS.back}<span class="hint">Ajoute la photo du dos ci-dessous</span><span class="lbl">Dos</span></div>
     </div><div class="stage-hint">Touche pour retourner · glisse pour incliner</div></div>
-    <div class="slots">${slots.map(sl => `<label class="slot">
-      <div class="ph" data-img="${slotKey(it.id, sl)}" ${sl === 'front' && it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${sl === 'front' ? (CAT_EMOJI[it.cat] || ICONS.Haut) : sl === 'back' ? ICONS.back : ICONS.label}</div>
+    <div class="slots">${slots.map(sl => `<label class="slot" ${sl === 'back' ? 'id="backslot" tabindex="-1"' : ''}>
+      <div class="ph" data-img="${slotKey(it.id, sl)}" ${sl === 'front' && it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${sl === 'front' ? (CAT_EMOJI[it.cat] || ICONS.Haut) : sl === 'back' ? ICONS.back : sl === 'label' ? ICONS.label : ICONS.plus}</div>
       <span>${sl === 'back' && isShoe ? 'Arrière / semelle' : SLOTS[sl]}</span>
       <input type="file" accept="image/*" data-slot="${sl}" hidden></label>`).join('')}</div>
-    <p class="muted" style="margin:4px 0 0">Touche Dos ou Étiquette pour ajouter la photo : l'IA complète la fiche.</p>
+    <p class="muted" style="margin:4px 0 0">Dos : seulement s'il y a un motif ou une couleur derrière, sinon il est considéré uni. Détail : broderie, poche, logo… L'IA complète la fiche.</p>
+    ${missingHTML(it)}
     <div class="status-line" id="slotStatus"></div>
     <div class="row" style="margin-top:10px">
       <button class="btn sm" data-a="outfit">Créer une tenue avec</button>
       <button class="btn ghost sm" data-a="worn">Portée aujourd'hui</button>
       <button class="btn ghost sm" data-a="fav">${it.fav ? '★ Favori' : '☆ Favori'}</button>
       <button class="btn ghost sm" data-a="vinted">Vendre sur Vinted</button>
+      <button class="btn ghost sm" data-a="cutout">Fond blanc</button>
     </div>
     <p class="muted">Portée ${it.worn || 0}×${it.lastWorn ? ' · dernière fois il y a ' + daysAgo(it.lastWorn) + ' j' : ''}${it.source === 'gmail' ? ' · importée de Gmail' : ''}</p>
     <label class="f">Nom</label><input class="i" id="e_name" value="${esc(it.name)}">
@@ -915,8 +928,9 @@ function openItem(id) {
       <div><label class="f">Prix d'achat</label><input class="i" id="e_price" value="${esc(it.price)}" placeholder="49 €"></div>
     </div>
     <label class="f">Dos</label><input class="i" id="e_back" value="${esc(it.backNote)}" placeholder="Uni, logo, imprimé…">
+    <label class="f">Détails</label><input class="i" id="e_detail" value="${esc(it.detailNote)}" placeholder="Broderie bleue poche arrière, logo brodé…">
     ${isShoe ? '' : `<label class="f">Coupe</label>
-    <div class="chips">${FITS.map(f => `<button class="chip ${it.fit === f ? 'on' : ''}" data-fit="${f}">${f}</button>`).join('')}</div>`}
+    <div class="chips" id="fitchips">${FITS.map(f => `<button class="chip ${it.fit === f ? 'on' : ''}" data-fit="${f}">${f}</button>`).join('')}</div>`}
     <label class="f">Styles</label><input class="i" id="e_styles" value="${esc((it.styles || []).join(', '))}">
     <label class="f">Saisons</label>
     <div class="chips">${SEASONS.map(x => `<button class="chip ${(it.seasons || []).includes(x) ? 'on' : ''}" data-season="${x}">${x}</button>`).join('')}</div>
@@ -932,15 +946,18 @@ function openItem(id) {
     const f = inp.files[0]; inp.value = ''; if (!f) return;
     const slot = inp.dataset.slot, st = $('#slotStatus', sh);
     const im = await fileToImage(f);
-    const du = slot === 'label' ? scaled(im, 1400).toDataURL('image/jpeg', 0.85) : crop(scaled(im, 1400), null, 0);
+    let du = slot === 'label' ? scaled(im, 1400).toDataURL('image/jpeg', 0.85) : crop(scaled(im, 1400), null, 0);
+    const raw = du;
+    if (slot !== 'label' && S.cutout) du = await cutoutSafe(du, m => { st.textContent = m; st.className = 'status-line'; });
     await setPhoto(it, slot, du); await saveState({sync: false});
     sh.querySelectorAll(`[data-img="${slotKey(it.id, slot)}"]`).forEach(ph => { ph.style.backgroundImage = `url("${du}")`; ph.querySelectorAll('svg').forEach(x => x.remove()); });
     if (slot !== 'label') $('#flip', sh)?.classList.toggle('back', slot === 'back');
     if (!S.geminiKey) return;
     st.textContent = 'Analyse de la photo…'; st.className = 'status-line';
     try {
-      const d = await analyzeSlot(it, slot, du);
+      const d = await analyzeSlot(it, slot, raw);
       if (slot === 'back') { fill('#e_back', d.backNote); if (d.colors?.length) { $('#e_colors', sh).value = arr(d.colors).join(', '); } }
+      if (slot === 'detail' || slot === 'detail2') { const v = $('#e_detail', sh); v.value = [v.value, d.detailNote].filter(Boolean).join(' ; '); v.dataset.ai = 1; v.style.borderColor = 'var(--accent)'; if (d.colors?.length) { const c = $('#e_colors', sh); c.value = [...new Set([...arr(c.value), ...arr(d.colors)])].join(', '); } }
       if (slot === 'label') { fill('#e_brand', d.brand); fill('#e_model', d.model); fill('#e_size', d.size); fill('#e_mat', d.material); if (d.care) fill('#e_notes', 'Entretien : ' + d.care); }
       st.textContent = '✓ Fiche complétée (champs surlignés). Vérifie puis Enregistrer.'; st.className = 'status-line ok-t';
     } catch (e) { st.textContent = e.message; st.className = 'status-line err-t'; }
@@ -950,6 +967,9 @@ function openItem(id) {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a === 'outfit') { ui.anchor = id; closeSheet(); setTab('outfits'); return; }
     if (a === 'vinted') { openVinted(it); return; }
+    if (a === 'cutout') { await cutoutItem(it, sh); return; }
+    const sz = a === 'sz' && e.target.closest('[data-sz]'); if (sz) { $('#e_size', sh).value = sz.dataset.sz; sh.querySelectorAll('[data-sz]').forEach(x => x.classList.toggle('on', x === sz)); return; }
+    const go = a === 'goto' && e.target.closest('[data-goto]'); if (go) { const el = $('#' + go.dataset.goto, sh); el?.scrollIntoView({behavior: 'smooth', block: 'center'}); setTimeout(() => el?.focus(), 400); return; }
     if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté'); closeSheet(); render(); return; }
     if (a === 'fav') { it.fav = !it.fav; it.updatedAt = now(); await saveState(); e.target.textContent = it.fav ? '★ Favori' : '☆ Favori'; render(); return; }
     if (a === 'del') {
@@ -966,7 +986,7 @@ function openItem(id) {
         name: $('#e_name', sh).value.trim() || it.name, cat: $('#e_cat', sh).value, sub: $('#e_sub', sh).value.trim(),
         brand: $('#e_brand', sh).value.trim(), model: $('#e_model', sh).value.trim(), colors: arr($('#e_colors', sh).value),
         material: $('#e_mat', sh).value.trim(), size: $('#e_size', sh).value.trim(), backNote: $('#e_back', sh).value.trim(),
-        styles: arr($('#e_styles', sh).value), notes: $('#e_notes', sh).value, price: $('#e_price', sh).value.trim(),
+        styles: arr($('#e_styles', sh).value), notes: $('#e_notes', sh).value, price: $('#e_price', sh).value.trim(), detailNote: $('#e_detail', sh).value.trim(),
         fit: $('[data-fit].on', sh)?.dataset.fit || (isShoe ? '' : it.fit || ''),
         seasons: $$('[data-season].on', sh).map(b => b.dataset.season), updatedAt: now()
       }, isShoe ? {colorway: pat} : {pattern: pat});
@@ -996,15 +1016,16 @@ async function ghPutFile(path, b64, message) {
   return gh(path, {method: 'PUT', body: {message, content: b64, ...(ex?.sha ? {sha: ex.sha} : {})}});
 }
 function mergeList(a = [], b = [], tomb) {
+  // garde les objets locaux (une fiche ouverte pendant la synchro reste valable), mis à jour sur place si la version distante est plus récente
   const m = new Map();
-  [...a, ...b].forEach(x => {
+  a.forEach(x => m.set(x.id, x));
+  b.forEach(x => {
     const o = m.get(x.id);
-    if (!o) m.set(x.id, {...x});
-    else {
-      const w = (x.updatedAt || 0) > (o.updatedAt || 0) ? {...x} : {...o};
-      const up = {...(o.up || {})}; Object.entries(x.up || {}).forEach(([k, v]) => { up[k] = Math.max(up[k] || 0, v); });
-      w.up = up; m.set(x.id, w);
-    }
+    if (!o) { m.set(x.id, {...x}); return; }
+    if (o === x) return;
+    const up = {...(o.up || {})}; Object.entries(x.up || {}).forEach(([k, v]) => { up[k] = Math.max(up[k] || 0, v); });
+    if ((x.updatedAt || 0) > (o.updatedAt || 0)) { Object.keys(o).forEach(k => { if (!(k in x)) delete o[k]; }); Object.assign(o, x); }
+    o.up = up;
   });
   return [...m.values()].filter(x => !(tomb[x.id] && tomb[x.id] >= (x.updatedAt || 0)));
 }
@@ -1126,6 +1147,11 @@ function openSettings() {
     <div class="card"><h3>Sources des recos</h3>
       ${[['srcBrand', 'Sites des marques'], ['srcZalando', 'Zalando'], ['srcVinted', 'Vinted']].map(([k, l]) => `<label class="row" style="margin:6px 0"><input type="checkbox" id="s_${k}" ${S[k] ? 'checked' : ''} style="accent-color:var(--ink);width:18px;height:18px">${l}</label>`).join('')}</div>
 
+    <div class="card"><h3>Photos</h3>
+      <label class="row" style="margin:6px 0;flex-wrap:nowrap"><input type="checkbox" id="s_cutout" ${S.cutout ? 'checked' : ''} style="width:18px;height:18px">Fond blanc automatique (détourage sur l'appareil, rien n'est envoyé)</label>
+      <p class="muted" style="margin:4px 0 8px">Au premier détourage, l'app télécharge le modèle (environ 65 Mo, de préférence en wifi), puis le garde.</p>
+      <button class="btn sm ghost" data-a="cutout-all">Détourer toutes mes photos</button><span class="status-line" id="cutStatus"></span></div>
+
     <div class="card"><h3>Sauvegarde</h3>
       <div class="row"><button class="btn sm ghost" data-a="export">Exporter (JSON)</button><label class="btn sm ghost">Importer<input type="file" accept="application/json" id="s_imp" hidden></label></div></div>
 
@@ -1134,7 +1160,7 @@ function openSettings() {
     S.geminiKey = $('#s_gem', sh).value.trim(); S.ghToken = $('#s_tok', sh).value.trim();
     S.ghOwner = $('#s_own', sh).value.trim(); S.ghRepo = $('#s_repo', sh).value.trim();
     S.googleClientId = $('#s_cid', sh).value.trim(); S.place = $('#s_place', sh).value.trim() || S.place;
-    S.syncKeys = $('#s_sk', sh).checked;
+    S.syncKeys = $('#s_sk', sh).checked; S.cutout = $('#s_cutout', sh).checked;
     ['srcBrand', 'srcZalando', 'srcVinted'].forEach(k => S[k] = $('#s_' + k, sh).checked);
     saveSettings(); pushConfigToState();
   };
@@ -1174,6 +1200,7 @@ function openSettings() {
       setTimeout(() => URL.revokeObjectURL(u), 2000);
     }
     if (a === 'save') { read(); await saveState(); weather = null; closeSheet(); toast('Réglages enregistrés'); render(); }
+    if (a === 'cutout-all') { await cutoutAll($('#cutStatus', sh), e.target.closest('button')); }
   };
 }
 
