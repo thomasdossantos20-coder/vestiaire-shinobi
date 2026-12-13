@@ -90,6 +90,7 @@ function openWish(id) {
       <button class="btn sm" data-a="match">Avec quoi le porter ?</button>
       <button class="btn ghost sm" data-a="prio">${w.prio ? '★ Priorité' : '☆ Priorité'}</button>
       <button class="btn ghost sm" data-a="photo">${ICONS.camera} Photo</button>
+      <button class="btn ghost sm" data-a="official">Photo officielle</button>
     </div>
     <label class="f">Nom</label><input class="i" id="w_name" value="${esc(w.name)}">
     <div class="grid2">
@@ -112,6 +113,7 @@ function openWish(id) {
   sh.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a === 'save') { read(); await saveState(); closeSheet(); toast('Enregistré'); render(); }
+    if (a === 'official') { read(); await saveState(); openOfficial(w, 'wish'); }
     if (a === 'prio') { w.prio = !w.prio; w.updatedAt = now(); await saveState(); e.target.closest('button').textContent = w.prio ? '★ Priorité' : '☆ Priorité'; render(); }
     if (a === 'photo') {
       const f = await pickImage(); if (!f) return;
@@ -545,12 +547,76 @@ function missingHTML(it) {
   if (!it.fit && !isShoe && !acc) miss.push(['fitchips', 'coupe']);
   if (!it.material) miss.push(['e_mat', 'matière']);
   if (!it.rev?.back && !it.backNote) miss.push(['backslot', 'dos (photo seulement s\'il y a un motif)']);
+  if (!it.officialImg) miss.push(['official', 'photo officielle']);
   if (!miss.length) return '';
   const opts = isShoe ? ['39', '40', '41', '42', '43', '44', '45'] : it.cat === 'Bas' ? ['XS', 'S', 'M', 'L', 'XL', '28', '30', '32', '34'] : ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
   return `<div class="todo"><b>À compléter</b>
-    <div class="todo-l">${miss.map(([id, l]) => `<button class="chip" data-a="goto" data-goto="${id}">${l}</button>`).join('')}</div>
+    <div class="todo-l">${miss.map(([id, l]) => id === 'official' ? `<button class="chip on" data-a="official">${l}</button>` : `<button class="chip" data-a="goto" data-goto="${id}">${l}</button>`).join('')}</div>
     ${!it.size && !acc ? `<div class="todo-sz"><span class="muted">${isShoe ? 'Pointure' : 'Taille'} :</span>${opts.map(o => `<button class="chip" data-a="sz" data-sz="${o}">${o}</button>`).join('')}</div>` : ''}
   </div>`;
+}
+
+/* ---------- photo officielle (page produit de la marque ou d'un revendeur) ---------- */
+const BAD_HOSTS = /ebay|vinted|leboncoin|dealabs|reddit|pinterest|instagram|facebook|tiktok|youtube|amazon\.[a-z]+\/s\?|wikipedia/i;
+async function readPage(url) {
+  const r = await fetch('https://r.jina.ai/' + url, {headers: {'X-Return-Format': 'html'}});
+  if (!r.ok) throw new Error('Page illisible (' + r.status + ')');
+  return r.text();
+}
+function pageImages(html, pageUrl) {
+  const dec = u => u.replace(/&amp;/g, '&').replace(/\\u002F/g, '/').replace(/\\\//g, '/');
+  const og = [...html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image)["'][^>]*content=["']([^"']+)["']|<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/gi)].map(m => dec(m[1] || m[2]));
+  const all = [...html.matchAll(/https?:(?:\/|\\\/){2}[^"'\s<>()]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>()]*)?/gi)].map(m => dec(m[0]));
+  const idTok = (pageUrl.match(/\d{5,}/) || [])[0];
+  const bad = /chip|logo|icon|sprite|banner|flag|payment|avatar|badge|placeholder|swatch|favicon|social|footer|header|promo|_xs\.|50x50|32x32|1x1/i;
+  const seen = new Set(), out = [];
+  [...og, ...all.filter(u => idTok && u.includes(idTok)), ...all].forEach(u => {
+    const k = u.split('?')[0]; if (seen.has(k) || bad.test(u)) return; seen.add(k); out.push(u);
+  });
+  return out.slice(0, 18);
+}
+async function findOfficial(it, onMsg) {
+  const q = [it.brand, it.model || it.name, (it.colors || [])[0], it.cat === 'Chaussures' ? '' : 'homme'].filter(Boolean).join(' ');
+  onMsg?.('Recherche de la page produit…');
+  const d = await gemini([{text: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}
+Lis cette page de résultats. Garde uniquement les pages PRODUIT (une fiche article, pas une catégorie) qui correspondent à : "${q}". Priorité au site officiel de la marque, puis Zalando, Asos, Courir, Foot Locker, Snipes, End, Size?. Exclus eBay, Vinted, forums, bons plans. Copie les URL exactement telles qu'elles apparaissent dans les résultats (décode les liens de redirection uddg). JSON : {"pages":[{"title":"","url":""}]} (3 maximum).`}], {temperature: 0, tools: [{url_context: {}}]});
+  const pages = (d.pages || d || []).filter(p => /^https?:\/\//.test(p.url || '') && !BAD_HOSTS.test(p.url)).slice(0, 3);
+  if (!pages.length) throw new Error('Aucune page produit trouvée. Précise la marque et le modèle dans la fiche.');
+  const res = [];
+  for (const [k, p] of pages.entries()) {
+    onMsg?.(`Lecture de ${new URL(p.url).hostname.replace('www.', '')} (${k + 1}/${pages.length})…`);
+    try { const html = await readPage(p.url); const imgs = pageImages(html, p.url); if (imgs.length) res.push({...p, imgs}); } catch {}
+  }
+  if (!res.length) throw new Error('Pages trouvées mais aucune photo lisible.');
+  return res;
+}
+function loadsBig(u) {
+  return new Promise(r => { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.onload = () => r(i.naturalWidth >= 300 && i.naturalHeight >= 300 ? i : null); i.onerror = () => r(null); i.src = u; setTimeout(() => r(null), 9000); });
+}
+async function openOfficial(it, kind) {
+  const sh = openSheet(`<div class="sub-eyebrow">Photo officielle</div><h2>${esc(it.name)}</h2><div class="loader" id="ofl">Recherche…</div><div id="ofr"></div>`);
+  const msg = m => { const l = $('#ofl', sh); if (l) l.textContent = m; };
+  try {
+    const pages = await findOfficial(it, msg);
+    msg('Vérification des photos…');
+    const blocks = [];
+    for (const p of pages) {
+      const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean).slice(0, 9);
+      if (ok.length) blocks.push({...p, ok});
+    }
+    $('#ofl', sh)?.remove();
+    if (!blocks.length) { $('#ofr', sh).innerHTML = '<p class="err-t">Aucune photo exploitable sur les pages trouvées.</p>'; return; }
+    $('#ofr', sh).innerHTML = `<p class="muted" style="margin-top:0">Touche la photo qui correspond à ta pièce (bon coloris).</p>` + blocks.map(b => `
+      <div class="ofsrc"><b>${esc(b.title || new URL(b.url).hostname)}</b> <a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(new URL(b.url).hostname.replace('www.', ''))} ↗</a></div>
+      <div class="ofgrid">${b.ok.map(u => `<button class="ofimg" data-u="${esc(u)}" data-p="${esc(b.url)}" data-t="${esc(b.title || '')}"><img src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" alt=""></button>`).join('')}</div>`).join('');
+    sh.onclick = async e => {
+      const b = e.target.closest('.ofimg'); if (!b) return;
+      const target = kind === 'wish' ? wishById(it.id) : itemById(it.id); if (!target) return;
+      Object.assign(target, {officialImg: b.dataset.u, productUrl: b.dataset.p, officialName: b.dataset.t, updatedAt: now()});
+      await saveState(); closeSheet(); toast('Photo officielle enregistrée'); render();
+      kind === 'wish' ? openWish(target.id) : openItem(target.id);
+    };
+  } catch (e) { $('#ofl', sh)?.remove(); $('#ofr', sh).innerHTML = `<p class="err-t">${esc(e.message)}</p>`; }
 }
 
 /* ---------- actions (appelées par le gestionnaire de clics principal) ---------- */

@@ -188,7 +188,7 @@ function parseJSON(t) {
   if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
   throw new Error('Réponse IA illisible');
 }
-async function gemini(parts, {json = true, temperature = 0.4} = {}) {
+async function gemini(parts, {json = true, temperature = 0.4, tools} = {}) {
   if (!S.geminiKey) throw new Error('Ajoute ta clé Gemini dans les réglages ⚙️');
   let lastErr;
   for (const model of MODELS) {
@@ -198,8 +198,8 @@ async function gemini(parts, {json = true, temperature = 0.4} = {}) {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey},
         body: JSON.stringify({
-          contents: [{role: 'user', parts}],
-          generationConfig: {temperature, ...(json ? {responseMimeType: 'application/json'} : {})}
+          contents: [{role: 'user', parts}], ...(tools ? {tools} : {}),
+          generationConfig: {temperature, ...(json && !tools ? {responseMimeType: 'application/json'} : {})}
         })
       });
     } catch (e) { lastErr = new Error('Réseau indisponible'); continue; }
@@ -309,7 +309,7 @@ function render() {
 async function hydrateImages(root) {
   for (const el of $$('[data-img]', root)) {
     const it = anyById(el.dataset.img);
-    const src = (await getImg(el.dataset.img)) || it?.imgUrl;
+    const src = it?.officialImg || (await getImg(el.dataset.img)) || it?.imgUrl;
     if (src) { el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
   }
 }
@@ -896,6 +896,7 @@ function openItem(id) {
   const sh = openSheet(`
     <div class="sub-eyebrow">${esc([it.brand, it.sub || it.cat].filter(Boolean).join(' · '))}</div>
     <h2>${esc(it.name)}</h2>
+    ${it.productUrl ? `<a class="srclink" href="${esc(it.productUrl)}" target="_blank" rel="noopener">${esc(it.officialName || 'Fiche produit')} · ${esc(new URL(it.productUrl).hostname.replace('www.', ''))} ↗</a>` : ''}
     <div class="stage"><div class="flip tilt" id="flip">
       <div class="face f" data-img="${slotKey(it.id, 'front')}" ${it.imgUrl ? `style="background-image:url('${esc(it.imgUrl)}')"` : ''}>${CAT_EMOJI[it.cat] || ICONS.Haut}<span class="lbl">Face</span></div>
       <div class="face b" data-img="${slotKey(it.id, 'back')}">${ICONS.back}<span class="hint">Ajoute la photo du dos ci-dessous</span><span class="lbl">Dos</span></div>
@@ -912,7 +913,9 @@ function openItem(id) {
       <button class="btn ghost sm" data-a="worn">Portée aujourd'hui</button>
       <button class="btn ghost sm" data-a="fav">${it.fav ? '★ Favori' : '☆ Favori'}</button>
       <button class="btn ghost sm" data-a="vinted">Vendre sur Vinted</button>
+      <button class="btn ghost sm" data-a="official">Photo officielle</button>
       <button class="btn ghost sm" data-a="cutout">Fond blanc</button>
+      ${it.officialImg ? '<button class="btn ghost sm" data-a="unofficial">Reprendre ma photo</button>' : ''}
     </div>
     <p class="muted">Portée ${it.worn || 0}×${it.lastWorn ? ' · dernière fois il y a ' + daysAgo(it.lastWorn) + ' j' : ''}${it.source === 'gmail' ? ' · importée de Gmail' : ''}</p>
     <label class="f">Nom</label><input class="i" id="e_name" value="${esc(it.name)}">
@@ -968,6 +971,8 @@ function openItem(id) {
     if (a === 'outfit') { ui.anchor = id; closeSheet(); setTab('outfits'); return; }
     if (a === 'vinted') { openVinted(it); return; }
     if (a === 'cutout') { await cutoutItem(it, sh); return; }
+    if (a === 'official') { openOfficial(it, 'item'); return; }
+    if (a === 'unofficial') { delete it.officialImg; it.updatedAt = now(); await saveState(); closeSheet(); render(); openItem(id); return; }
     const sz = a === 'sz' && e.target.closest('[data-sz]'); if (sz) { $('#e_size', sh).value = sz.dataset.sz; sh.querySelectorAll('[data-sz]').forEach(x => x.classList.toggle('on', x === sz)); return; }
     const go = a === 'goto' && e.target.closest('[data-goto]'); if (go) { const el = $('#' + go.dataset.goto, sh); el?.scrollIntoView({behavior: 'smooth', block: 'center'}); setTimeout(() => el?.focus(), 400); return; }
     if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté'); closeSheet(); render(); return; }
@@ -1267,11 +1272,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     el = t; sx = e.clientX; sy = e.clientY; moved = false; el.classList.add('tilting'); set(e.clientX, e.clientY);
   }, {passive: true});
   document.addEventListener('pointermove', e => {
-    if (!el) {
-      if (e.pointerType !== 'mouse') return;
-      const t = e.target.closest('.item.tilt'); if (!t) return;
-      el = t; el.classList.add('tilting');
+    if (e.pointerType === 'mouse' && !(el && el.classList.contains('flip') && e.buttons)) {
+      // à la souris : une seule carte inclinée, celle sous le curseur
+      const t = e.target.closest('.item.tilt');
+      if (t !== el) { reset(); if (!t) return; el = t; el.classList.add('tilting'); }
     }
+    if (!el) return;
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12 && el.classList.contains('flip')) { moved = true; el.dataset.dragged = 1; }
     set(e.clientX, e.clientY);
   }, {passive: true});
