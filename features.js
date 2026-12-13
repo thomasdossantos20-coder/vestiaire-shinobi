@@ -601,7 +601,7 @@ Lis cette page de résultats. Garde uniquement les pages PRODUIT (une fiche arti
 }
 // identifie le modèle exact à partir de la photo (ex "New Balance 2002R Protection Pack Rain Cloud")
 async function identifyExact(it, onMsg) {
-  if (it.lookup) return it.lookup;
+  if (it.lookup?.v === 2) return it.lookup;
   const du = await getImg(it.id);
   if (!du || !S.geminiKey) return null;
   onMsg?.('Identification du modèle exact…');
@@ -609,7 +609,7 @@ async function identifyExact(it, onMsg) {
     const d = await gemini([imgPart(du), {text: `Fiche actuelle : ${JSON.stringify({nom: it.name, marque: it.brand, modele: it.model, couleurs: it.colors})}.
 Identifie le produit EXACT sur la photo, comme le ferait une recherche Google Lens : marque, modèle, version, collaboration ou pack, nom du coloris officiel. N'invente pas : si tu n'es pas sûr d'un élément, laisse-le vide.
 JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","alternatives":["2 ou 3 autres versions ou coloris plausibles du même modèle, même format que query"],"colorways":["pour une chaussure : tous les coloris officiels de ce modèle que tu connais (noms anglais officiels, 12 maximum)"],"confidence":0}`}], {temperature: 0});
-    if (d.query) { it.lookup = d; return d; }
+    if (d.query) { d.v = 2; it.lookup = d; return d; }
   } catch {}
   return null;
 }
