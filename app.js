@@ -948,7 +948,7 @@ function openItem(id) {
     const im = await fileToImage(f);
     let du = slot === 'label' ? scaled(im, 1400).toDataURL('image/jpeg', 0.85) : crop(scaled(im, 1400), null, 0);
     const raw = du;
-    if (slot !== 'label' && S.cutout) du = await cutoutSafe(du, m => { st.textContent = m; st.className = 'status-line'; });
+    if (slot !== 'label' && S.cutout) { st.textContent = 'Cadrage…'; st.className = 'status-line'; du = await cutoutSafe(await focusCrop(du, it.name), m => { st.textContent = m; st.className = 'status-line'; }); }
     await setPhoto(it, slot, du); await saveState({sync: false});
     sh.querySelectorAll(`[data-img="${slotKey(it.id, slot)}"]`).forEach(ph => { ph.style.backgroundImage = `url("${du}")`; ph.querySelectorAll('svg').forEach(x => x.remove()); });
     if (slot !== 'label') $('#flip', sh)?.classList.toggle('back', slot === 'back');

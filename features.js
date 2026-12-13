@@ -495,12 +495,24 @@ async function cutoutSafe(dataUrl, onMsg) {
   try { return await cutout(dataUrl, onMsg); }
   catch (e) { console.warn('cutout', e); onMsg?.('Fond blanc impossible sur cette photo, photo d\'origine gardée'); return dataUrl; }
 }
+async function focusCrop(dataUrl, name) {
+  // recadre sur la pièce avant le détourage, pour écarter le décor (affiche, meuble, autre vêtement)
+  if (!S.geminiKey) return dataUrl;
+  try {
+    const d = await gemini([imgPart(dataUrl), {text: `Cadre uniquement la pièce principale${name ? ' (' + name + ')' : ''}, sans le décor ni les autres objets. JSON : {"box_2d":[ymin,xmin,ymax,xmax]} sur 0-1000.`}], {temperature: 0});
+    const b = d.box_2d || d[0]?.box_2d;
+    if (!Array.isArray(b) || (b[2] - b[0]) * (b[3] - b[1]) > 960000) return dataUrl;
+    const im = await new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = dataUrl; });
+    return crop(scaled(im, 1400), b, 0.05, 1000);
+  } catch { return dataUrl; }
+}
 async function cutoutItem(it, sh) {
   const st = $('#slotStatus', sh); let n = 0;
   for (const sl of ['front', 'back', 'detail', 'detail2']) {
     const key = slotKey(it.id, sl), du = await getImg(key); if (!du) continue;
     try {
-      const out = await cutout(du, m => { st.textContent = `${SLOTS[sl]} · ${m}`; st.className = 'status-line'; });
+      st.textContent = `${SLOTS[sl]} · cadrage…`; st.className = 'status-line';
+      const out = await cutout(await focusCrop(du, it.name), m => { st.textContent = `${SLOTS[sl]} · ${m}`; st.className = 'status-line'; });
       await setPhoto(it, sl, out); n++;
       sh.querySelectorAll(`[data-img="${key}"]`).forEach(ph => { ph.style.backgroundImage = `url("${out}")`; });
     } catch (e) { st.textContent = `${SLOTS[sl]} : ${e.message}`; st.className = 'status-line err-t'; }
@@ -515,7 +527,7 @@ async function cutoutAll(st, btn) {
     k++;
     for (const sl of ['front', 'back', 'detail', 'detail2']) {
       const key = slotKey(it.id, sl), du = await getImg(key); if (!du) continue;
-      try { const out = await cutout(du, m => { st.textContent = `${k}/${list.length} ${it.name} · ${m}`; }); await setPhoto(it, sl, out); } catch {}
+      try { const out = await cutout(await focusCrop(du, it.name), m => { st.textContent = `${k}/${list.length} ${it.name} · ${m}`; }); await setPhoto(it, sl, out); } catch {}
     }
     it.cut = true;
   }
