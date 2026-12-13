@@ -309,7 +309,7 @@ function render() {
 async function hydrateImages(root) {
   for (const el of $$('[data-img]', root)) {
     const it = anyById(el.dataset.img);
-    const src = it?.officialImg || (await getImg(el.dataset.img)) || it?.imgUrl;
+    const src = (it?.officialImg && !it.officialLocal ? it.officialImg : null) || (await getImg(el.dataset.img)) || it?.imgUrl;
     if (src) { el.classList.toggle('official', !!(it?.officialImg && src === it.officialImg)); el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
   }
 }
@@ -328,28 +328,36 @@ function vWardrobe() {
     </div>`;
   const brands = new Set(items.map(i => i.brand).filter(Boolean));
   const never = items.filter(i => !i.worn).length;
+  const counts = items.reduce((m, i) => (m[i.cat] = (m[i.cat] || 0) + 1, m), {});
+  const favs = items.filter(i => i.fav).length;
+  const todo = items.filter(needsInfo).length;
+  const cats = [['Tous', items.length], ...(favs ? [['★', favs]] : []), ...CATS.filter(c => counts[c.k]).map(c => [c.k, counts[c.k]])];
+  if (ui.cat !== 'todo' && !cats.some(([c]) => c === ui.cat)) ui.cat = 'Tous';
   return `
-    <div class="stats" data-act="stats" role="button">
-      <div class="stat"><b>${items.length}</b><span>pièces</span></div>
-      <div class="stat"><b>${brands.size}</b><span>marques</span></div>
-      <div class="stat"><b>${never}</b><span>jamais portées</span></div>
-    </div>
-    <button class="linkbtn" data-act="stats">Voir les statistiques →</button>
-    <input class="i" id="q" placeholder="Chercher (marque, couleur, style…)" value="${esc(ui.q)}">
-    <div class="chips" style="margin-top:8px">
-      ${['Tous', '★', ...CATS.map(c => c.k)].map(c => `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c === '★' ? '★ Favoris' : c}</button>`).join('')}
+    <button class="summary" data-act="stats">
+      <span><b>${items.length}</b> pièces</span><i></i><span><b>${brands.size}</b> marques</span><i></i><span><b>${never}</b> jamais portées</span>
+      <em>Statistiques →</em>
+    </button>
+    ${todo ? `<button class="todo-bar" data-cat-todo="1"><span class="dot"></span>${ui.cat === 'todo' ? 'Afficher toutes les pièces' : `${todo} pièce${todo > 1 ? 's' : ''} à compléter (taille, photo officielle…)`}</button>` : ''}
+    <div class="toolbar">
+      <input class="i" id="q" placeholder="Chercher une pièce, une marque, une couleur…" value="${esc(ui.q)}">
+      <div class="chips">${cats.map(([c, n]) => `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c === '★' ? '★ Favoris' : c}<span class="cnt">${n}</span></button>`).join('')}</div>
     </div>
     <div id="grid">${gridHTML()}</div>`;
 }
+function needsInfo(i) { return (!i.size && i.cat !== 'Accessoire') || !(i.officialImg || i.cut); }
 function gridHTML() {
   const q = ui.q.toLowerCase();
   const list = state.items
-    .filter(i => ui.cat === 'Tous' || (ui.cat === '★' ? i.fav : i.cat === ui.cat))
-    .filter(i => !q || [i.name, i.brand, i.sub, ...(i.colors || []), ...(i.styles || [])].join(' ').toLowerCase().includes(q))
+    .filter(i => ui.cat === 'Tous' || (ui.cat === '★' ? i.fav : ui.cat === 'todo' ? needsInfo(i) : i.cat === ui.cat))
+    .filter(i => !q || [i.name, i.brand, i.sub, i.model, ...(i.colors || []), ...(i.styles || [])].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if (!list.length) return '<p class="empty">Rien ici.</p>';
-  return `<div class="items">${list.map((i, k) => `<div class="item tilt" style="--i:${Math.min(k, 16)}" data-item="${i.id}">${thumb(i)}${i.fav ? '<span class="fav">★</span>' : ''}
-    <div class="nm">${esc(i.name)}<small>${esc(i.brand || i.sub || i.cat)}</small></div></div>`).join('')}</div>`;
+  return `<div class="items">${list.map((i, k) => `<div class="item tilt" style="--i:${Math.min(k, 16)}" data-item="${i.id}">${thumb(i)}
+      ${i.fav ? '<span class="fav">★</span>' : ''}${needsInfo(i) ? '<span class="flag" title="À compléter"></span>' : ''}
+      <div class="nm"><small class="br">${esc(i.brand || i.cat)}</small><span class="t">${esc(i.name.replace(new RegExp('^' + (i.brand || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*', 'i'), ''))}</span>
+      <small class="mt">${esc([i.size && (i.cat === 'Chaussures' ? 'Pointure ' : 'Taille ') + i.size, i.worn ? i.worn + '× portée' : ''].filter(Boolean).join(' · '))}</small></div></div>`).join('')}
+    ${ui.cat === 'Tous' && !q ? `<button class="item add-tile" data-act="add"><div class="ph">${ICONS.plus}<span>Ajouter des pièces</span></div></button>` : ''}</div>`;
 }
 
 /* ---- Tenues ---- */
@@ -974,7 +982,7 @@ function openItem(id) {
     if (a === 'vinted') { openVinted(it); return; }
     if (a === 'cutout') { await cutoutItem(it, sh); return; }
     if (a === 'official') { openOfficial(it, 'item'); return; }
-    if (a === 'unofficial') { delete it.officialImg; it.updatedAt = now(); await saveState(); closeSheet(); render(); openItem(id); return; }
+    if (a === 'unofficial') { await restoreOwn(it); await saveState(); closeSheet(); render(); openItem(id); return; }
     const sz = a === 'sz' && e.target.closest('[data-sz]'); if (sz) { $('#e_size', sh).value = sz.dataset.sz; sh.querySelectorAll('[data-sz]').forEach(x => x.classList.toggle('on', x === sz)); return; }
     const go = a === 'goto' && e.target.closest('[data-goto]'); if (go) { const el = $('#' + go.dataset.goto, sh); el?.scrollIntoView({behavior: 'smooth', block: 'center'}); setTimeout(() => el?.focus(), 400); return; }
     if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté'); closeSheet(); render(); return; }
@@ -1216,6 +1224,7 @@ document.addEventListener('click', e => {
   const t = e.target;
   const tab = t.closest('nav.tabs button'); if (tab) return setTab(tab.dataset.tab);
   const item = t.closest('[data-item]'); if (item) return openItem(item.dataset.item);
+  const td = t.closest('[data-cat-todo]'); if (td) { ui.cat = ui.cat === 'todo' ? 'Tous' : 'todo'; return render(); }
   const cat = t.closest('[data-cat]'); if (cat) { ui.cat = cat.dataset.cat; return render(); }
   const qk = t.closest('[data-quick]');
   if (qk) { const q = QUICK[+qk.dataset.quick]; if (q[1] === 'photo') { ui.chatDraft = q[2]; $('#chatFile')?.click(); const ci = $('#chatIn'); if (ci) ci.value = q[2]; } else sendChat(q[2]); return; }

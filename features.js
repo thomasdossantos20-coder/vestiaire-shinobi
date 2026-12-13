@@ -694,13 +694,42 @@ async function openOfficial(it, kind) {
     sh.onclick = async e => {
       const b = e.target.closest('.ofimg'); if (!b) return;
       const target = kind === 'wish' ? wishById(it.id) : itemById(it.id); if (!target) return;
-      Object.assign(target, {officialImg: b.dataset.u, productUrl: b.dataset.p, officialName: b.dataset.t, updatedAt: now()});
+      Object.assign(target, {officialImg: b.dataset.u, productUrl: b.dataset.p, officialName: b.dataset.t, officialLocal: false, updatedAt: now()});
       if (it.lookup) { target.lookup = it.lookup; if (!target.model && it.lookup.model) target.model = [it.lookup.model, it.lookup.colorway].filter(Boolean).join(' '); }
+      sh.querySelectorAll('.ofimg').forEach(x => x.style.opacity = x === b ? 1 : .3);
+      const st = document.createElement('div'); st.className = 'loader'; sh.querySelector('#ofr').prepend(st);
+      try { await importOfficial(target, b.dataset.u, m => st.textContent = m); } catch (er) { console.warn(er); }
       await saveState(); closeSheet(); toast('Photo officielle enregistrée'); render();
       kind === 'wish' ? openWish(target.id) : openItem(target.id);
     };
   } catch (e) { $('#ofl', sh)?.remove(); $('#ofr', sh).innerHTML = `<p class="err-t">${esc(e.message)}</p>`; }
 }
+
+/* ---------- photo officielle importée : même fond et même ombre pour toutes les pièces ---------- */
+const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+async function importOfficial(target, url, onMsg) {
+  onMsg?.('Téléchargement de la photo…');
+  // wsrv.nl : proxy d'images public qui autorise la lecture des pixels (les boutiques l'interdisent)
+  const r = await fetch('https://wsrv.nl/?url=' + encodeURIComponent(url) + '&w=1400&output=jpg&q=92', {mode: 'cors'});
+  if (!r.ok) throw new Error('Photo inaccessible (' + r.status + ')');
+  const du = await blobToDataURL(await r.blob());
+  const out = await cutout(du, onMsg);
+  const own = await getImg(target.id);
+  if (own && !target.officialLocal && !(await getImg(slotKey(target.id, 'own')))) await setPhoto(target, 'own', own);
+  await setPhoto(target, 'front', out);
+  Object.assign(target, {officialLocal: true, cut: true, updatedAt: now()});
+}
+async function restoreOwn(target) {
+  const own = await getImg(slotKey(target.id, 'own'));
+  if (own) await setPhoto(target, 'front', own);
+  delete target.officialImg; delete target.officialLocal; target.updatedAt = now();
+}
+// pièces dont la photo officielle n'est encore qu'un lien : on l'importe une fois
+async function migrateOfficial() {
+  const list = [...state.items, ...(state.wish || [])].filter(i => i.officialImg && !i.officialLocal);
+  for (const it of list) { try { await importOfficial(it, it.officialImg); await saveState(); render(); } catch (e) { console.warn('import', e); } }
+}
+setTimeout(() => { if (S.cutout !== false) migrateOfficial(); }, 4000);
 
 /* ---------- actions (appelées par le gestionnaire de clics principal) ---------- */
 const FEATURE_ACTS = {
