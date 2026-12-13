@@ -608,7 +608,7 @@ async function identifyExact(it, onMsg) {
   try {
     const d = await gemini([imgPart(du), {text: `Fiche actuelle : ${JSON.stringify({nom: it.name, marque: it.brand, modele: it.model, couleurs: it.colors})}.
 Identifie le produit EXACT sur la photo, comme le ferait une recherche Google Lens : marque, modèle, version, collaboration ou pack, nom du coloris officiel. N'invente pas : si tu n'es pas sûr d'un élément, laisse-le vide.
-JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","alternatives":["2 ou 3 autres versions ou coloris plausibles du même modèle, même format que query"],"confidence":0}`}], {temperature: 0});
+JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","alternatives":["2 ou 3 autres versions ou coloris plausibles du même modèle, même format que query"],"colorways":["pour une chaussure : tous les coloris officiels de ce modèle que tu connais (noms anglais officiels, 12 maximum)"],"confidence":0}`}], {temperature: 0});
     if (d.query) { it.lookup = d; return d; }
   } catch {}
   return null;
@@ -637,7 +637,13 @@ async function findOfficial(it, onMsg) {
     {q: `${want} site:zalando.fr`, label: 'Zalando', max: 2}
   ].filter(Boolean);
   let found = false;
-  const sx = it.cat === 'Chaussures' && ex?.query ? stockxBlocks([ex.query, ...(ex.alternatives || [])]) : [];
+  const sx = [];
+  if (it.cat === 'Chaussures' && ex?.query) {
+    const model = [ex.brand && !String(ex.model || '').toLowerCase().startsWith(ex.brand.toLowerCase()) ? ex.brand : '', ex.model].filter(Boolean).join(' ');
+    const names = [ex.query, ...(ex.alternatives || []), ...(ex.colorways || []).map(c => model + ' ' + c)];
+    const bl = stockxBlocks(names);
+    if (bl.length) sx.push({title: `StockX · coloris de la ${model || ex.query}`, url: bl[0].url, groups: bl.map(b => ({label: b.title.replace('StockX · ', '').replace(model, '').trim() || b.title, imgs: b.imgs}))});
+  }
   for (const t of tries) {
     onMsg?.(`Recherche sur ${t.label} : ${want}`);
     let pages = [];
@@ -655,7 +661,6 @@ async function findOfficial(it, onMsg) {
     }));
     onMsg?.(`${res.length} boutique(s) lue(s)…`);
     // pages StockX trouvées : on en déduit aussi la photo
-    pages.filter(p => /stockx\.com\/[a-z0-9-]+$/i.test(p.url)).forEach(p => sx.push(...stockxBlocks([p.url.split('/').pop().replace(/-/g, ' ')])));
     if (res.length) return {pages: [...sx, ...res], query: want};
   }
   if (sx.length) return {pages: sx, query: want};
@@ -672,6 +677,11 @@ async function openOfficial(it, kind) {
     msg('Vérification des photos…');
     const blocks = [];
     for (const p of pages) {
+      if (p.groups) {
+        const ok = (await Promise.all(p.groups.map(async g => { for (const u of g.imgs) if (await loadsBig(u)) return {u, label: g.label}; return null; }))).filter(Boolean);
+        if (ok.length) blocks.push({...p, ok: ok.map(x => x.u), labels: ok.map(x => x.label)});
+        continue;
+      }
       const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean);
       const okD = dedupeFormats(ok).slice(0, 24); ok.length = 0; ok.push(...okD);
       if (ok.length) blocks.push({...p, ok});
@@ -680,7 +690,7 @@ async function openOfficial(it, kind) {
     if (!blocks.length) { $('#ofr', sh).innerHTML = '<p class="err-t">Aucune photo exploitable sur les pages trouvées.</p>'; return; }
     $('#ofr', sh).innerHTML = `<p class="muted" style="margin-top:0">Recherche : <b>${esc(query)}</b>. Touche la photo qui correspond à ta pièce (bon coloris).</p>` + blocks.map(b => `
       <div class="ofsrc"><b>${esc(b.title || new URL(b.url).hostname)}</b> <a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(new URL(b.url).hostname.replace('www.', ''))} ↗</a></div>
-      <div class="ofgrid">${b.ok.map(u => `<button class="ofimg" data-u="${esc(u)}" data-p="${esc(b.url)}" data-t="${esc(b.title || '')}"><img src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" alt=""></button>`).join('')}</div>`).join('');
+      <div class="ofgrid">${b.ok.map((u, k) => `<button class="ofimg" data-u="${esc(u)}" data-p="${esc(b.url)}" data-t="${esc(b.labels ? b.title.replace(/^StockX · coloris de la /, '') + ' ' + b.labels[k] : b.title || '')}"><img src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" alt="">${b.labels ? `<span class="oflbl">${esc(b.labels[k])}</span>` : ''}</button>`).join('')}</div>`).join('');
     sh.onclick = async e => {
       const b = e.target.closest('.ofimg'); if (!b) return;
       const target = kind === 'wish' ? wishById(it.id) : itemById(it.id); if (!target) return;
