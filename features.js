@@ -608,10 +608,23 @@ async function identifyExact(it, onMsg) {
   try {
     const d = await gemini([imgPart(du), {text: `Fiche actuelle : ${JSON.stringify({nom: it.name, marque: it.brand, modele: it.model, couleurs: it.colors})}.
 Identifie le produit EXACT sur la photo, comme le ferait une recherche Google Lens : marque, modèle, version, collaboration ou pack, nom du coloris officiel. N'invente pas : si tu n'es pas sûr d'un élément, laisse-le vide.
-JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","confidence":0}`}], {temperature: 0});
+JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","alternatives":["2 ou 3 autres versions ou coloris plausibles du même modèle, même format que query"],"confidence":0}`}], {temperature: 0});
     if (d.query) { it.lookup = d; return d; }
   } catch {}
   return null;
+}
+// StockX nomme ses photos d'après le modèle : "New-Balance-2002R-Protection-Pack-Dark-Moss-Product.jpg"
+function stockxBlocks(names) {
+  const seen = new Set();
+  return names.filter(Boolean).map(n => {
+    const words = n.replace(/['’"()]/g, '').replace(/&/g, 'and').split(/[\s\-/]+/).filter(Boolean);
+    const tc = words.map(w => /\d/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()).join('-');
+    const tc2 = words.map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join('-');
+    if (seen.has(tc)) return null; seen.add(tc);
+    const q = '?fit=fill&bg=FFFFFF&w=1000&h=700&fm=jpg&auto=compress';
+    const imgs = [...new Set([tc, tc2])].flatMap(b => [`https://images.stockx.com/images/${b}-Product.jpg${q}`, `https://images.stockx.com/images/${b}.jpg${q}`]);
+    return {title: 'StockX · ' + n, url: 'https://stockx.com/' + tc.toLowerCase(), imgs};
+  }).filter(Boolean);
 }
 async function findOfficial(it, onMsg) {
   const ex = await identifyExact(it, onMsg);
@@ -624,6 +637,7 @@ async function findOfficial(it, onMsg) {
     {q: `${want} site:zalando.fr`, label: 'Zalando', max: 2}
   ].filter(Boolean);
   let found = false;
+  const sx = it.cat === 'Chaussures' && ex?.query ? stockxBlocks([ex.query, ...(ex.alternatives || [])]) : [];
   for (const t of tries) {
     onMsg?.(`Recherche sur ${t.label} : ${want}`);
     let pages = [];
@@ -640,8 +654,11 @@ async function findOfficial(it, onMsg) {
       } catch {}
     }));
     onMsg?.(`${res.length} boutique(s) lue(s)…`);
-    if (res.length) return {pages: res, query: want};
+    // pages StockX trouvées : on en déduit aussi la photo
+    pages.filter(p => /stockx\.com\/[a-z0-9-]+$/i.test(p.url)).forEach(p => sx.push(...stockxBlocks([p.url.split('/').pop().replace(/-/g, ' ')])));
+    if (res.length) return {pages: [...sx, ...res], query: want};
   }
+  if (sx.length) return {pages: sx, query: want};
   throw new Error(found ? 'Pages trouvées mais aucune photo lisible. Vérifie le nom du modèle dans la fiche.' : 'Aucune page produit trouvée. Précise la marque et le modèle exact dans la fiche.');
 }
 function loadsBig(u) {
