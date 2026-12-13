@@ -564,20 +564,28 @@ async function readPage(url) {
   return r.text();
 }
 function pageImages(html, pageUrl) {
+  html = html.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/(["'(\s])\/\/([a-z0-9.-]+\.[a-z]{2,}\/)/gi, '$1https://$2');
   const dec = u => u.replace(/&amp;/g, '&').replace(/\\u002F/g, '/').replace(/\\\//g, '/');
   const og = [...html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image)["'][^>]*content=["']([^"']+)["']|<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/gi)].map(m => dec(m[1] || m[2]));
   const all = [...html.matchAll(/https?:(?:\/|\\\/){2}[^"'\s<>()]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>()]*)?/gi)].map(m => dec(m[0]));
   const idTok = (pageUrl.match(/\d{5,}/) || [])[0];
-  // photos produit à plat : les vignettes de coloris (".../chip/xxx_chip.jpg") ont souvent une version grand format (".../item/xxx.jpg")
-  const packs = all.filter(u => /\/chip\/[^/]+_chip\.(jpe?g|png|webp)/i.test(u)).map(u => u.replace('/chip/', '/item/').replace(/_chip(\.\w+)/, '$1'));
-  const bad = /chip|logo|icon|sprite|banner|flag|payment|avatar|badge|placeholder|swatch|favicon|social|footer|header|promo|_xs\.|50x50|32x32|1x1/i;
-  const worn = /model|look|lifestyle|editorial|worn|campaign|\/sub\/|_sub\d|_3x4/i;
+  // photos produit à plat : chaque vignette de coloris (".../chip/xxx_chip.jpg") a une version grand format (".../item/xxx.jpg" ou "_3x4.jpg")
+  const packs = all.filter(u => /\/chip\/[^/]+_chip\.(jpe?g|png|webp)/i.test(u))
+    .flatMap(u => { const b = u.replace('/chip/', '/item/'); return [b.replace(/_chip(\.\w+)/, '$1'), b.replace(/_chip(\.\w+)/, '_3x4$1')]; });
+  const bad = /chip|logo|icon|sprite|banner|flag|payment|avatar|badge|placeholder|swatch|favicon|social|footer|header|promo|cms|_xs\.|50x50|32x32|1x1/i;
+  const worn = /model|look|lifestyle|editorial|worn|campaign|\/sub\/|_sub\d|feature/i;
+  const withId = all.filter(u => idTok && u.includes(idTok) && !bad.test(u));
+  const rest = withId.length ? [] : [...og, ...all].filter(u => !bad.test(u));
   const seen = new Set(), list = [];
-  [...packs, ...og, ...all.filter(u => idTok && u.includes(idTok)), ...all].forEach(u => {
-    const k = u.split('?')[0]; if (seen.has(k) || (bad.test(u) && !packs.includes(u))) return; seen.add(k); list.push(u);
+  [...packs, ...withId.filter(u => !worn.test(u)), ...withId.filter(u => worn.test(u)), ...rest].forEach(u => {
+    const k = u.split('?')[0]; if (!seen.has(k)) { seen.add(k); list.push(u); }
   });
-  // à plat d'abord, photos portées ensuite
-  return [...list.filter(u => !worn.test(u)), ...list.filter(u => worn.test(u))].slice(0, 30);
+  return list.slice(0, 40);
+}
+// garde une seule photo par coloris quand les deux formats existent
+function dedupeFormats(urls) {
+  const keys = new Set(urls.map(u => u.split('?')[0]));
+  return urls.filter(u => !(/_3x4\./.test(u) && keys.has(u.split('?')[0].replace('_3x4.', '.'))));
 }
 const BRAND_SITES = {uniqlo: 'uniqlo.com', nike: 'nike.com', jordan: 'nike.com', adidas: 'adidas.fr', 'new balance': 'newbalance.fr', zara: 'zara.com',
   'h&m': 'hm.com', hm: 'hm.com', carhartt: 'carhartt-wip.com', "levi's": 'levi.com', levis: 'levi.com', lacoste: 'lacoste.com', 'ralph lauren': 'ralphlauren.fr',
@@ -620,7 +628,8 @@ async function openOfficial(it, kind) {
     msg('Vérification des photos…');
     const blocks = [];
     for (const p of pages) {
-      const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean).slice(0, 24);
+      const ok = (await Promise.all(p.imgs.map(async u => (await loadsBig(u)) ? u : null))).filter(Boolean);
+      const okD = dedupeFormats(ok).slice(0, 24); ok.length = 0; ok.push(...okD);
       if (ok.length) blocks.push({...p, ok});
     }
     $('#ofl', sh)?.remove();
