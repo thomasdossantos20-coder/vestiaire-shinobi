@@ -35,7 +35,7 @@ const TABS = {
   wardrobe: ['Garde-robe', 'Ta collection'],
   outfits: ['Tenues', 'Du jour'],
   stylist: ['Styliste', 'Conseils perso'],
-  recos: ['Recos', 'Pour toi'],
+  recos: ['Shopping', 'Envies & recos'],
   mail: ['Mails', 'Boîte de réception']
 };
 const DEFAULT_SETTINGS = {
@@ -96,7 +96,7 @@ function saveSettings() {
 }
 
 /* ---------- état ---------- */
-let state = {items: [], outfits: [], tomb: {}, gmailSeen: [], config: null, updatedAt: 0};
+let state = {items: [], outfits: [], wish: [], trips: [], plan: null, tomb: {}, gmailSeen: [], config: null, updatedAt: 0};
 const imgCache = new Map(); // id -> dataURL
 const ui = {tab: 'wardrobe', cat: 'Tous', q: '', anchor: null, occasion: 'Cours', context: '',
   outfitsResult: null, recos: null, mail: {}, busy: {}};
@@ -300,7 +300,7 @@ function setTab(t) {
 }
 function render() {
   const m = $('#main');
-  m.innerHTML = `<div class="view">${({wardrobe: vWardrobe, outfits: vOutfits, stylist: vStylist, recos: vRecos, mail: vMail})[ui.tab]()}</div>`;
+  m.innerHTML = `<div class="view">${({wardrobe: vWardrobe, outfits: vOutfits, stylist: vStylist, recos: vShop, mail: vMail})[ui.tab]()}</div>`;
   $('#composer')?.remove();
   if (ui.tab === 'stylist') mountComposer();
   hydrateImages(m);
@@ -308,7 +308,7 @@ function render() {
 }
 async function hydrateImages(root) {
   for (const el of $$('[data-img]', root)) {
-    const it = itemById(el.dataset.img);
+    const it = anyById(el.dataset.img);
     const src = (await getImg(el.dataset.img)) || it?.imgUrl;
     if (src) { el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
   }
@@ -329,11 +329,12 @@ function vWardrobe() {
   const brands = new Set(items.map(i => i.brand).filter(Boolean));
   const never = items.filter(i => !i.worn).length;
   return `
-    <div class="stats">
+    <div class="stats" data-act="stats" role="button">
       <div class="stat"><b>${items.length}</b><span>pièces</span></div>
       <div class="stat"><b>${brands.size}</b><span>marques</span></div>
       <div class="stat"><b>${never}</b><span>jamais portées</span></div>
     </div>
+    <button class="linkbtn" data-act="stats">Voir les statistiques →</button>
     <input class="i" id="q" placeholder="Chercher (marque, couleur, style…)" value="${esc(ui.q)}">
     <div class="chips" style="margin-top:8px">
       ${['Tous', '★', ...CATS.map(c => c.k)].map(c => `<button class="chip ${ui.cat === c ? 'on' : ''}" data-cat="${c}">${c === '★' ? '★ Favoris' : c}</button>`).join('')}
@@ -368,6 +369,7 @@ function vOutfits() {
     </div>
     ${ui.busy.outfits ? '<div class="loader">Le styliste réfléchit…</div>' : ''}
     ${res ? res.map((o, k) => outfitCard(o, k, false)).join('') : ''}
+    ${plannerHTML()}
     ${saved.length ? `<h2 style="font-size:30px;margin-top:26px">Tenues sauvegardées</h2>${saved.map((o, k) => outfitCard(o, k, true)).join('')}` : ''}`;
 }
 function outfitCard(o, k, saved) {
@@ -378,12 +380,15 @@ function outfitCard(o, k, saved) {
     <div class="why">${esc(o.why)}</div>
     ${o.tip ? `<div class="tip">${esc(o.tip)}</div>` : ''}
     ${o.missing ? `<div class="tip">Il manque : ${esc(o.missing)}</div>` : ''}
+    ${wishNote(wishById(o.wishId))}
     ${o.wornDates?.length ? `<p class="muted">Portée ${o.wornDates.length}× · dernière fois il y a ${daysAgo(o.wornDates.at(-1))} j</p>` : ''}
     <div class="row" style="margin-top:10px">
       ${saved ? `<button class="btn sm" data-act="wear-outfit" data-id="${o.id}">Portée aujourd'hui</button>
+                 <button class="btn ghost sm" data-act="share-outfit" data-id="${o.id}">Partager</button>
                  <button class="btn ghost sm" data-act="del-outfit" data-id="${o.id}">Supprimer</button>`
               : `<button class="btn sm" data-act="save-outfit" data-k="${k}">Sauvegarder</button>
-                 <button class="btn ghost sm" data-act="wear-new" data-k="${k}">Je la porte</button>`}
+                 <button class="btn ghost sm" data-act="wear-new" data-k="${k}">Je la porte</button>
+                 <button class="btn ghost sm" data-act="share-outfit" data-k="${k}">Partager</button>`}
     </div></div>`;
 }
 async function paintWeather() {
@@ -401,6 +406,7 @@ async function genOutfits() {
     const prompt = `Tu es son styliste perso. ${profileBrief()} Compose 3 tenues différentes avec SA garde-robe, adaptées à sa morphologie et à ses coupes préférées.
 Garde-robe (JSON, w = nb de fois portée, lw = portée il y a N jours) :
 ${JSON.stringify(wardrobeBrief())}
+Sa liste d'envies (pièces vues qu'il veut acheter, ago = ajoutée il y a N jours) : ${JSON.stringify(wishBrief())}
 Occasion : ${ui.occasion}
 ${ui.context ? 'Précision : ' + ui.context : ''}
 Météo du jour : ${w ? `${w.min}° à ${w.max}°C, actuel ${w.t}°C, risque de pluie ${w.rain}%` : 'inconnue'}
@@ -409,11 +415,11 @@ Règles :
 - Utilise UNIQUEMENT des id présents dans la liste.
 - Une tenue = un haut + un bas (ou une pièce "Tenue"), plus chaussures et veste si disponibles et utiles avec la météo.
 - Couleurs et styles cohérents. Évite de reposer des pièces portées il y a moins de 3 jours. Fais sortir les pièces peu portées.
-- Si une pièce absente rendrait la tenue nettement meilleure, nomme-la dans "missing" (sinon "").
+- Si une pièce absente rendrait la tenue nettement meilleure, nomme-la dans "missing" (sinon ""). Si une pièce de sa liste d'envies fait l'affaire, mets son id dans "wishId" et nomme-la dans "missing".
 - Ton direct, phrases courtes, en français. Pas de superlatifs creux.
-Réponds en JSON : {"outfits":[{"title":"nom court","itemIds":["id"],"why":"1-2 phrases","tip":"conseil de portée (rentrer, retrousser, accessoire)","missing":""}]}`;
+Réponds en JSON : {"outfits":[{"title":"nom court","itemIds":["id"],"why":"1-2 phrases","tip":"conseil de portée (rentrer, retrousser, accessoire)","missing":"","wishId":""}]}`;
     const d = await gemini([{text: prompt}], {temperature: 0.8});
-    ui.outfitsResult = (d.outfits || []).map(o => ({...o, itemIds: (o.itemIds || []).filter(itemById)})).filter(o => o.itemIds.length);
+    ui.outfitsResult = (d.outfits || []).map(o => ({...o, itemIds: (o.itemIds || []).filter(itemById), wishId: wishById(o.wishId) ? o.wishId : ''})).filter(o => o.itemIds.length);
     if (!ui.outfitsResult.length) toast("L'IA n'a rien proposé de valable, réessaie");
   } catch (e) { toast(e.message, 4000); }
   ui.busy.outfits = false; render();
@@ -468,6 +474,8 @@ async function sendChat(text) {
     const hist = ui.chat.slice(-9, -1).map(m => `${m.r === 'me' ? 'MOI' : 'TOI'}: ${m.t}`).join('\n');
     const prompt = `Tu es son styliste perso, franc et précis, jamais flatteur. ${profileBrief()}
 Sa garde-robe (JSON, m = modèle, fit = coupe, pat = motif face/dos) : ${JSON.stringify(wardrobeBrief())}
+Sa liste d'envies (pièces qu'il veut acheter, ago = ajoutée il y a N jours) : ${JSON.stringify(wishBrief())}
+Si une de ses envies répond à sa question ou compléterait la tenue, rappelle-la-lui en premier (par son nom), même ajoutée il y a longtemps.
 Règles : réponds en français, 120 mots max, phrases courtes. Cite ses pièces par leur nom quand tu proposes des associations. Si la photo montre une tenue portée : note sur 10 (coupe et proportions, couleurs, adéquation à sa morpho), puis 2 changements concrets avec SES pièces. Si la photo montre une pièce à acheter : dis si elle fait doublon, avec combien de ses pièces elle s'associe, et ton verdict (oui / non / seulement si). Pas de markdown, pas d'astérisques.
 ${hist ? 'Conversation récente :\n' + hist : ''}
 MOI: ${text || 'Qu\'en penses-tu ?'}`;
@@ -530,11 +538,11 @@ function srcLinks(q, brand) {
   if (S.srcVinted) l.push(`<a target="_blank" rel="noopener" href="https://www.vinted.fr/catalog?search_text=${e((brand ? brand + ' ' : '') + q)}">♻️ Vinted</a>`);
   return `<div class="links">${l.join('')}</div>`;
 }
-function vRecos() {
+function recosHTML() {
   const r = ui.recos;
   return `
     <div class="card">
-      <h2>Éclaireur</h2>
+      <h2>Recommandations</h2>
       <p class="muted" style="margin-top:0">Analyse tes marques, couleurs et trous de garde-robe, puis propose les pièces qui débloquent le plus de tenues.</p>
       <input class="i" id="recoFocus" placeholder="Optionnel : je cherche une veste d'hiver, budget 150 €…">
       <button class="btn wide" style="margin-top:10px" data-act="gen-recos" ${state.items.length < 3 ? 'disabled' : ''}>Analyser ma garde-robe</button>
@@ -545,7 +553,8 @@ function vRecos() {
         ${r.colors ? `<p class="muted">Palette : ${esc(r.colors)}</p>` : ''}</div>
       ${(r.gaps || []).map(g => {
         const pairs = (g.pairsWith || []).map(itemById).filter(Boolean);
-        return `<div class="reco"><div class="hd"><h3>${esc(g.name)}</h3><span class="badge o">${esc(g.price || '')}</span></div>
+        const wi = wishById(g.wishId);
+        return `<div class="reco ${wi ? 'is-wish' : ''}">${wi ? wishNote(wi) : ''}<div class="hd"><h3>${esc(g.name)}</h3><span class="badge o">${esc(g.price || '')}</span></div>
           <div class="row" style="margin:4px 0">${g.brand ? `<span class="badge">${esc(g.brand)}</span>` : ''}${g.category ? `<span class="badge">${esc(g.category)}</span>` : ''}${g.unlocks ? `<span class="badge">+${esc(g.unlocks)} tenues</span>` : ''}</div>
           <div class="why">${esc(g.why)}</div>
           ${pairs.length ? `<div class="collage">${pairs.map(i => `<div class="pc">${thumb(i, '')}<small>${esc(i.name)}</small></div>`).join('')}</div>` : ''}
@@ -559,14 +568,16 @@ async function genRecos() {
   try {
     const prompt = `Tu es son conseiller style et acheteur. ${profileBrief()} Voici sa garde-robe (JSON) :
 ${JSON.stringify(wardrobeBrief())}
+Sa liste d'envies (pièces déjà repérées, ago = ajoutée il y a N jours) : ${JSON.stringify(wishBrief())}
 ${focus ? 'Demande précise : ' + focus : ''}
 1) Résume son style réel en 2 phrases franches (ce qui domine, ce qui manque, ce qui ne colle pas).
 2) Propose 6 pièces à acheter qui augmentent le plus le nombre de tenues possibles. Privilégie les marques qu'il porte déjà ou des marques proches en gamme. Sois précis (modèle, coupe, couleur).
-Pour chaque pièce : name, brand, category, price (fourchette estimée en €), why (1 phrase), pairsWith (ids de ses pièces qui iront avec, max 4), unlocks (nb estimé de nouvelles tenues), query (mots de recherche boutique, sans la marque).
+Si une pièce de sa liste d'envies répond à la demande ou comble un manque, recommande-la EN PREMIER avec son wishId (même ajoutée il y a des mois), puis complète avec d'autres pièces.
+Pour chaque pièce : name, brand, category, price (fourchette estimée en €, ou le prix noté dans l'envie), why (1 phrase), pairsWith (ids de ses pièces qui iront avec, max 4), unlocks (nb estimé de nouvelles tenues), query (mots de recherche boutique, sans la marque), wishId ("" si ce n'est pas une envie).
 JSON : {"profile":"","colors":"palette dominante","gaps":[{...}]}`;
     const d = await gemini([{text: prompt}], {temperature: 0.6});
     d.at = now();
-    d.gaps = (d.gaps || []).map(g => ({...g, pairsWith: (g.pairsWith || []).filter(itemById)}));
+    d.gaps = (d.gaps || []).map(g => ({...g, pairsWith: (g.pairsWith || []).filter(itemById), wishId: wishById(g.wishId) ? g.wishId : ''}));
     ui.recos = d;
     try { localStorage.setItem('vs_recos', JSON.stringify(d)); } catch {}
   } catch (e) { toast(e.message, 4000); }
@@ -888,6 +899,7 @@ function openItem(id) {
       <button class="btn sm" data-a="outfit">Créer une tenue avec</button>
       <button class="btn ghost sm" data-a="worn">Portée aujourd'hui</button>
       <button class="btn ghost sm" data-a="fav">${it.fav ? '★ Favori' : '☆ Favori'}</button>
+      <button class="btn ghost sm" data-a="vinted">Vendre sur Vinted</button>
     </div>
     <p class="muted">Portée ${it.worn || 0}×${it.lastWorn ? ' · dernière fois il y a ' + daysAgo(it.lastWorn) + ' j' : ''}${it.source === 'gmail' ? ' · importée de Gmail' : ''}</p>
     <label class="f">Nom</label><input class="i" id="e_name" value="${esc(it.name)}">
@@ -900,6 +912,7 @@ function openItem(id) {
       <div><label class="f">${isShoe ? 'Coloris' : 'Motif'}</label><input class="i" id="e_pat" value="${esc(isShoe ? it.colorway : it.pattern)}"></div>
       <div><label class="f">Matière</label><input class="i" id="e_mat" value="${esc(it.material)}"></div>
       <div><label class="f">${isShoe ? 'Pointure' : 'Taille'}</label><input class="i" id="e_size" value="${esc(it.size)}"></div>
+      <div><label class="f">Prix d'achat</label><input class="i" id="e_price" value="${esc(it.price)}" placeholder="49 €"></div>
     </div>
     <label class="f">Dos</label><input class="i" id="e_back" value="${esc(it.backNote)}" placeholder="Uni, logo, imprimé…">
     ${isShoe ? '' : `<label class="f">Coupe</label>
@@ -936,6 +949,7 @@ function openItem(id) {
   sh.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a === 'outfit') { ui.anchor = id; closeSheet(); setTab('outfits'); return; }
+    if (a === 'vinted') { openVinted(it); return; }
     if (a === 'worn') { markWorn([id]); await saveState(); toast('Noté'); closeSheet(); render(); return; }
     if (a === 'fav') { it.fav = !it.fav; it.updatedAt = now(); await saveState(); e.target.textContent = it.fav ? '★ Favori' : '☆ Favori'; render(); return; }
     if (a === 'del') {
@@ -952,7 +966,7 @@ function openItem(id) {
         name: $('#e_name', sh).value.trim() || it.name, cat: $('#e_cat', sh).value, sub: $('#e_sub', sh).value.trim(),
         brand: $('#e_brand', sh).value.trim(), model: $('#e_model', sh).value.trim(), colors: arr($('#e_colors', sh).value),
         material: $('#e_mat', sh).value.trim(), size: $('#e_size', sh).value.trim(), backNote: $('#e_back', sh).value.trim(),
-        styles: arr($('#e_styles', sh).value), notes: $('#e_notes', sh).value,
+        styles: arr($('#e_styles', sh).value), notes: $('#e_notes', sh).value, price: $('#e_price', sh).value.trim(),
         fit: $('[data-fit].on', sh)?.dataset.fit || (isShoe ? '' : it.fit || ''),
         seasons: $$('[data-season].on', sh).map(b => b.dataset.season), updatedAt: now()
       }, isShoe ? {colorway: pat} : {pattern: pat});
@@ -1001,6 +1015,10 @@ function mergeState(local, remote) {
     ...local, tomb,
     items: mergeList(local.items, remote.items, tomb),
     outfits: mergeList(local.outfits, remote.outfits, tomb),
+    wish: mergeList(local.wish, remote.wish, tomb),
+    trips: mergeList(local.trips, remote.trips, tomb),
+    plan: (local.planAt || 0) >= (remote.planAt || 0) ? local.plan : remote.plan,
+    planAt: Math.max(local.planAt || 0, remote.planAt || 0),
     gmailSeen: [...new Set([...(remote.gmailSeen || []), ...(local.gmailSeen || [])])].slice(-3000),
     config: (local.configAt || 0) >= (remote.configAt || 0) ? local.config : remote.config,
     profile: (local.profileAt || 0) >= (remote.profileAt || 0) ? local.profile : remote.profile,
@@ -1034,7 +1052,7 @@ async function syncNow({manual = false} = {}) {
     if (remote) { state = mergeState(state, remote); applyConfigFromState(); }
     // photos : récupérer les nouvelles versions, envoyer celles pas encore en ligne
     let revDirty = false;
-    for (const it of state.items) {
+    for (const it of [...state.items, ...(state.wish || [])]) {
       if (it.hasImg && !it.rev) it.rev = {front: 1};
       for (const [slot, rv] of Object.entries(it.rev || {})) {
         const key = slotKey(it.id, slot), path = `img/${it.id}_${slot}.jpg`;
@@ -1169,6 +1187,7 @@ document.addEventListener('click', e => {
   if (qk) { const q = QUICK[+qk.dataset.quick]; if (q[1] === 'photo') { ui.chatDraft = q[2]; $('#chatFile')?.click(); const ci = $('#chatIn'); if (ci) ci.value = q[2]; } else sendChat(q[2]); return; }
   const occ = t.closest('[data-occ]'); if (occ) { ui.context = $('#ctx')?.value || ''; ui.occasion = occ.dataset.occ; return render(); }
   const act = t.closest('[data-act]')?.dataset.act; if (!act || t.closest('.sheet')) return;
+  if (FEATURE_ACTS[act]) return FEATURE_ACTS[act](t.closest('[data-act]'));
   const k = +t.closest('[data-act]').dataset.k, oid = t.closest('[data-act]').dataset.id;
   ({
     'add': () => $('#filePick').click(),

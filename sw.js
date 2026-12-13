@@ -1,6 +1,6 @@
 // Réseau d'abord (toujours la dernière version), cache en secours hors-ligne.
-const C = 'vestiaire-v2';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icons/icon-192.png'];
+const C = 'vestiaire-v3';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'features.js', 'manifest.json', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
