@@ -1287,6 +1287,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- démarrage ---------- */
 (async () => {
+  // attend que tous les scripts de la page (dont features.js) soient chargés
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, {once: true}));
   await loadState();
   applyConfigFromState();
   if (S.syncKeys && ((S.geminiKey && !state.config?.geminiKey) || (S.googleClientId && !state.config?.googleClientId))) pushConfigToState();
