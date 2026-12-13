@@ -870,6 +870,8 @@ function renderDetections(sh, canvas, items, manual) {
       n++;
     }
     await saveState(); closeSheet(); toast(`${n} pièce(s) ajoutée(s)`); render();
+    // une seule pièce : on cherche directement sa photo officielle
+    if (n === 1 && S.geminiKey) { const last = state.items[state.items.length - 1]; setTimeout(() => openOfficial(last, 'item'), 400); }
   };
 }
 

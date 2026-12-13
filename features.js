@@ -599,24 +599,50 @@ async function ddgPages(query, want) {
 Lis cette page de résultats. Garde uniquement les pages PRODUIT (une fiche article, pas une catégorie ni une recherche) qui correspondent à : "${want}". Le nom peut être mal orthographié (ex "Barel" pour "Barrel") : accepte le modèle le plus proche. Exclus eBay, Vinted, Leboncoin, forums, bons plans, comparateurs. Copie les URL exactement telles qu'elles apparaissent dans les résultats (décode les liens de redirection uddg). JSON : {"pages":[{"title":"","url":""}]} (3 maximum).`}], {temperature: 0, tools: [{url_context: {}}]});
   return (d.pages || (Array.isArray(d) ? d : [])).filter(p => /^https?:\/\//.test(p.url || '') && !BAD_HOSTS.test(p.url) && !/[?&](q|search|s)=/i.test(p.url));
 }
+// identifie le modèle exact à partir de la photo (ex "New Balance 2002R Protection Pack Rain Cloud")
+async function identifyExact(it, onMsg) {
+  if (it.lookup) return it.lookup;
+  const du = await getImg(it.id);
+  if (!du || !S.geminiKey) return null;
+  onMsg?.('Identification du modèle exact…');
+  try {
+    const d = await gemini([imgPart(du), {text: `Fiche actuelle : ${JSON.stringify({nom: it.name, marque: it.brand, modele: it.model, couleurs: it.colors})}.
+Identifie le produit EXACT sur la photo, comme le ferait une recherche Google Lens : marque, modèle, version, collaboration ou pack, nom du coloris officiel. N'invente pas : si tu n'es pas sûr d'un élément, laisse-le vide.
+JSON : {"brand":"","model":"","colorway":"","query":"requête de recherche la plus précise, ex: New Balance 2002R Protection Pack Rain Cloud","confidence":0}`}], {temperature: 0});
+    if (d.query) { it.lookup = d; return d; }
+  } catch {}
+  return null;
+}
 async function findOfficial(it, onMsg) {
-  const want = [it.brand, it.model || it.name, (it.colors || [])[0]].filter(Boolean).join(' ');
-  const b = (it.brand || '').toLowerCase().trim();
+  const ex = await identifyExact(it, onMsg);
+  const want = ex?.query || [it.brand, it.model || it.name, (it.colors || [])[0]].filter(Boolean).join(' ');
+  const b = (ex?.brand || it.brand || '').toLowerCase().trim();
   const site = BRAND_SITES[b] || Object.entries(BRAND_SITES).find(([k]) => b && b.includes(k))?.[1];
-  const tries = [site && [`${it.model || it.name} ${(it.colors || [])[0] || ''} site:${site}`, `le site ${site}`], [`${want} site:zalando.fr`, 'Zalando'], [`${want} ${it.cat === 'Chaussures' ? '' : 'homme'}`, 'le web']].filter(Boolean);
-  let pages = [];
-  for (const [query, label] of tries) {
-    onMsg?.(`Recherche sur ${label}…`);
-    try { pages = (await ddgPages(query, want)).slice(0, 3); } catch {}
+  const tries = [
+    site && {q: `${want} site:${site}`, label: site, max: 3},
+    {q: want, label: 'le web', max: 6, multi: true},
+    {q: `${want} site:zalando.fr`, label: 'Zalando', max: 2}
+  ].filter(Boolean);
+  let found = false;
+  for (const t of tries) {
+    onMsg?.(`Recherche sur ${t.label} : ${want}`);
+    let pages = [];
+    try { pages = (await ddgPages(t.q, want)).slice(0, t.max); } catch {}
     if (!pages.length) continue;
+    found = true;
     const res = [];
-    for (const [k, p] of pages.entries()) {
-      onMsg?.(`Lecture de ${new URL(p.url).hostname.replace('www.', '')} (${k + 1}/${pages.length})…`);
-      try { const html = await readPage(p.url); const imgs = pageImages(html, p.url); if (imgs.length) res.push({...p, imgs}); } catch {}
-    }
-    if (res.length) return res;
+    await Promise.all(pages.map(async p => {
+      try {
+        const html = await readPage(p.url);
+        let imgs = pageImages(html, p.url);
+        if (t.multi) imgs = imgs.slice(0, 4); // plusieurs boutiques : les premières photos de chacune
+        if (imgs.length) res.push({...p, imgs});
+      } catch {}
+    }));
+    onMsg?.(`${res.length} boutique(s) lue(s)…`);
+    if (res.length) return {pages: res, query: want};
   }
-  throw new Error(pages.length ? 'Pages trouvées mais aucune photo lisible. Vérifie le nom du modèle dans la fiche.' : 'Aucune page produit trouvée. Précise la marque et le modèle exact dans la fiche.');
+  throw new Error(found ? 'Pages trouvées mais aucune photo lisible. Vérifie le nom du modèle dans la fiche.' : 'Aucune page produit trouvée. Précise la marque et le modèle exact dans la fiche.');
 }
 function loadsBig(u) {
   return new Promise(r => { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.onload = () => r(i.naturalWidth >= 300 && i.naturalHeight >= 300 ? i : null); i.onerror = () => r(null); i.src = u; setTimeout(() => r(null), 9000); });
@@ -625,7 +651,7 @@ async function openOfficial(it, kind) {
   const sh = openSheet(`<div class="sub-eyebrow">Photo officielle</div><h2>${esc(it.name)}</h2><div class="loader" id="ofl">Recherche…</div><div id="ofr"></div>`);
   const msg = m => { const l = $('#ofl', sh); if (l) l.textContent = m; };
   try {
-    const pages = await findOfficial(it, msg);
+    const {pages, query} = await findOfficial(it, msg);
     msg('Vérification des photos…');
     const blocks = [];
     for (const p of pages) {
@@ -635,13 +661,14 @@ async function openOfficial(it, kind) {
     }
     $('#ofl', sh)?.remove();
     if (!blocks.length) { $('#ofr', sh).innerHTML = '<p class="err-t">Aucune photo exploitable sur les pages trouvées.</p>'; return; }
-    $('#ofr', sh).innerHTML = `<p class="muted" style="margin-top:0">Touche la photo qui correspond à ta pièce (bon coloris).</p>` + blocks.map(b => `
+    $('#ofr', sh).innerHTML = `<p class="muted" style="margin-top:0">Recherche : <b>${esc(query)}</b>. Touche la photo qui correspond à ta pièce (bon coloris).</p>` + blocks.map(b => `
       <div class="ofsrc"><b>${esc(b.title || new URL(b.url).hostname)}</b> <a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(new URL(b.url).hostname.replace('www.', ''))} ↗</a></div>
       <div class="ofgrid">${b.ok.map(u => `<button class="ofimg" data-u="${esc(u)}" data-p="${esc(b.url)}" data-t="${esc(b.title || '')}"><img src="${esc(u)}" referrerpolicy="no-referrer" loading="lazy" alt=""></button>`).join('')}</div>`).join('');
     sh.onclick = async e => {
       const b = e.target.closest('.ofimg'); if (!b) return;
       const target = kind === 'wish' ? wishById(it.id) : itemById(it.id); if (!target) return;
       Object.assign(target, {officialImg: b.dataset.u, productUrl: b.dataset.p, officialName: b.dataset.t, updatedAt: now()});
+      if (it.lookup) { target.lookup = it.lookup; if (!target.model && it.lookup.model) target.model = [it.lookup.model, it.lookup.colorway].filter(Boolean).join(' '); }
       await saveState(); closeSheet(); toast('Photo officielle enregistrée'); render();
       kind === 'wish' ? openWish(target.id) : openItem(target.id);
     };
