@@ -579,20 +579,35 @@ function pageImages(html, pageUrl) {
   // à plat d'abord, photos portées ensuite
   return [...list.filter(u => !worn.test(u)), ...list.filter(u => worn.test(u))].slice(0, 30);
 }
+const BRAND_SITES = {uniqlo: 'uniqlo.com', nike: 'nike.com', jordan: 'nike.com', adidas: 'adidas.fr', 'new balance': 'newbalance.fr', zara: 'zara.com',
+  'h&m': 'hm.com', hm: 'hm.com', carhartt: 'carhartt-wip.com', "levi's": 'levi.com', levis: 'levi.com', lacoste: 'lacoste.com', 'ralph lauren': 'ralphlauren.fr',
+  cos: 'cos.com', 'arket': 'arket.com', mango: 'mango.com', 'massimo dutti': 'massimodutti.com', 'pull&bear': 'pullandbear.com', bershka: 'bershka.com',
+  'the north face': 'thenorthface.fr', patagonia: 'patagonia.com', asics: 'asics.com', puma: 'puma.com', converse: 'converse.com', vans: 'vans.fr',
+  'stone island': 'stoneisland.com', 'ami': 'amiparis.com', 'sandro': 'sandro-paris.com', 'jacquemus': 'jacquemus.com', 'dickies': 'dickieslife.com',
+  'stussy': 'stussy.com', 'salomon': 'salomon.com', 'reebok': 'reebok.fr', 'tommy hilfiger': 'tommy.com', 'calvin klein': 'calvinklein.fr', 'celio': 'celio.com', 'jules': 'jules.com'};
+async function ddgPages(query, want) {
+  const d = await gemini([{text: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}
+Lis cette page de résultats. Garde uniquement les pages PRODUIT (une fiche article, pas une catégorie ni une recherche) qui correspondent à : "${want}". Le nom peut être mal orthographié (ex "Barel" pour "Barrel") : accepte le modèle le plus proche. Exclus eBay, Vinted, Leboncoin, forums, bons plans, comparateurs. Copie les URL exactement telles qu'elles apparaissent dans les résultats (décode les liens de redirection uddg). JSON : {"pages":[{"title":"","url":""}]} (3 maximum).`}], {temperature: 0, tools: [{url_context: {}}]});
+  return (d.pages || (Array.isArray(d) ? d : [])).filter(p => /^https?:\/\//.test(p.url || '') && !BAD_HOSTS.test(p.url) && !/[?&](q|search|s)=/i.test(p.url));
+}
 async function findOfficial(it, onMsg) {
-  const q = [it.brand, it.model || it.name, (it.colors || [])[0], it.cat === 'Chaussures' ? '' : 'homme'].filter(Boolean).join(' ');
-  onMsg?.('Recherche de la page produit…');
-  const d = await gemini([{text: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}
-Lis cette page de résultats. Garde uniquement les pages PRODUIT (une fiche article, pas une catégorie) qui correspondent à : "${q}". Priorité au site officiel de la marque, puis Zalando, Asos, Courir, Foot Locker, Snipes, End, Size?. Exclus eBay, Vinted, forums, bons plans. Copie les URL exactement telles qu'elles apparaissent dans les résultats (décode les liens de redirection uddg). JSON : {"pages":[{"title":"","url":""}]} (3 maximum).`}], {temperature: 0, tools: [{url_context: {}}]});
-  const pages = (d.pages || d || []).filter(p => /^https?:\/\//.test(p.url || '') && !BAD_HOSTS.test(p.url)).slice(0, 3);
-  if (!pages.length) throw new Error('Aucune page produit trouvée. Précise la marque et le modèle dans la fiche.');
-  const res = [];
-  for (const [k, p] of pages.entries()) {
-    onMsg?.(`Lecture de ${new URL(p.url).hostname.replace('www.', '')} (${k + 1}/${pages.length})…`);
-    try { const html = await readPage(p.url); const imgs = pageImages(html, p.url); if (imgs.length) res.push({...p, imgs}); } catch {}
+  const want = [it.brand, it.model || it.name, (it.colors || [])[0]].filter(Boolean).join(' ');
+  const b = (it.brand || '').toLowerCase().trim();
+  const site = BRAND_SITES[b] || Object.entries(BRAND_SITES).find(([k]) => b && b.includes(k))?.[1];
+  const tries = [site && [`${it.model || it.name} ${(it.colors || [])[0] || ''} site:${site}`, `le site ${site}`], [`${want} site:zalando.fr`, 'Zalando'], [`${want} ${it.cat === 'Chaussures' ? '' : 'homme'}`, 'le web']].filter(Boolean);
+  let pages = [];
+  for (const [query, label] of tries) {
+    onMsg?.(`Recherche sur ${label}…`);
+    try { pages = (await ddgPages(query, want)).slice(0, 3); } catch {}
+    if (!pages.length) continue;
+    const res = [];
+    for (const [k, p] of pages.entries()) {
+      onMsg?.(`Lecture de ${new URL(p.url).hostname.replace('www.', '')} (${k + 1}/${pages.length})…`);
+      try { const html = await readPage(p.url); const imgs = pageImages(html, p.url); if (imgs.length) res.push({...p, imgs}); } catch {}
+    }
+    if (res.length) return res;
   }
-  if (!res.length) throw new Error('Pages trouvées mais aucune photo lisible.');
-  return res;
+  throw new Error(pages.length ? 'Pages trouvées mais aucune photo lisible. Vérifie le nom du modèle dans la fiche.' : 'Aucune page produit trouvée. Précise la marque et le modèle exact dans la fiche.');
 }
 function loadsBig(u) {
   return new Promise(r => { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.onload = () => r(i.naturalWidth >= 300 && i.naturalHeight >= 300 ? i : null); i.onerror = () => r(null); i.src = u; setTimeout(() => r(null), 9000); });

@@ -304,3 +304,5 @@ main{max-width:1040px;margin:0 auto}
 .ofimg{border:2px solid transparent;border-radius:14px;padding:0;background:#fff;overflow:hidden;cursor:pointer;aspect-ratio:3/4;box-shadow:var(--sh-1);transition:transform .25s var(--spring),border-color .2s;animation:rise .4s var(--ease) both}
 .ofimg:active{transform:scale(.95);border-color:var(--ink)}
 .ofimg img{width:100%;height:100%;object-fit:contain;display:block}
+/* photo officielle : remplit la carte comme sur un e-shop */
+.item .ph.official,.flip .face.official,.collage .pc div.official,.day .mini div.official,.ct.official,.wishnote .wt.official{background-color:#F4F4F4!important;background-size:cover!important;padding:0!important}

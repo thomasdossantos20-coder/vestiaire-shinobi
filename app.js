@@ -310,7 +310,7 @@ async function hydrateImages(root) {
   for (const el of $$('[data-img]', root)) {
     const it = anyById(el.dataset.img);
     const src = it?.officialImg || (await getImg(el.dataset.img)) || it?.imgUrl;
-    if (src) { el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
+    if (src) { el.classList.toggle('official', !!(it?.officialImg && src === it.officialImg)); el.style.backgroundImage = `url("${src}")`; el.querySelectorAll('svg').forEach(x => x.remove()); if (!el.querySelector('.lbl')) el.textContent = ''; }
   }
 }
 const thumb = (it, cls = 'ph') => `<div class="${cls}" data-img="${it.id}">${CAT_EMOJI[it.cat] || '👕'}</div>`;
